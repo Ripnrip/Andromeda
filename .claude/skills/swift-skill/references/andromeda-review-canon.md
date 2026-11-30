@@ -1,83 +1,65 @@
 # Andromeda Review Canon
 
-This file is the **hard review law** layered on top of general Swift craft.
+Updated: 2026-11-30
+
+Apply this **project-specific hard review law** alongside [upstream review canon](../../swift-canon/references/review-canon.md). Use the [canonical 15-question skill](../../swift-review-gate/SKILL.md) and [existing PR template](../../../../.github/PULL_REQUEST_TEMPLATE.md), not a duplicate questionnaire here. The date records a documentation revision, not executed hooks, CI, API or live-product proof.
+
+Answer all Q1–Q15 with `PASS — evidence/rationale` or `N/A — specific reason`; blank boxes are not answers and N/A cannot excuse an applicable failure. Blockers remain **Q1/Q2/Q6/Q8/Q9/Q14**. All nine judgment questions require explicit review; unresolved substantive findings block regardless of tier. Preserve upstream historical scar dates/exhibit numbering.
 
 ## 1. Compile-first scope discipline
 
-- If the PR says it is a compile/package/gate fix, keep it that way.
-- Do not smuggle in design-system rollout, product reshaping, HTTP/runtime changes, or unrelated cleanup under a "green the build" label.
-- If a branch grew too wide, restack it from the correct base and cut a clean diff.
+- Compile/package/gate fixes stay narrow.
+- Do not smuggle design rollout, product reshaping, HTTP/runtime changes or unrelated cleanup under “green the build.”
+- When authorized to restack an overgrown branch, preserve unrelated work and the correct base; never reset shared work to hide conflicts.
+- Do not bump manifests, dependencies, language/isolation settings or OS floors merely to match a new reference. Docs-only edits need docs-contract proof, not ceremonial builds.
 
 ## 2. Swift 6 reality checks
 
-- Treat strict-concurrency failures as real defects, not annoying compiler drama.
-- Common Swift 6 review catches:
-  - non-`Sendable` types crossing tasks
-  - static arrays/tables holding non-`Sendable` element types
-  - actor isolation violations
-  - non-exhaustive switches over newer enums
-  - legacy snapshot/testing APIs that now need updated call patterns
+Treat strict-concurrency failures as defects. Check non-Sendable payloads/captures, static tables, actor isolation/reentrancy, exhaustive switches and supported test APIs. Make plain crossing data Sendable instead of broad isolation that changes semantics.
 
-When plain data is crossing boundaries, prefer making the value type `Sendable` instead of papering over with broad actor isolation unless the semantics truly require it.
+Track compiler, language mode, SDK/deployment floor and isolation opt-ins separately. Swift 6 language mode already includes complete checking. Observation is not isolation; SwiftData access follows its owning context rather than a blanket MainActor claim. See [concurrency](concurrency.md).
+
+Use typed Codable DTOs on production/valid fixture boundaries; required null differs from omission. Sorted keys are not canonical cross-language bytes. Malformed fixtures/independent byte oracles remain legitimate. Read [upstream anti-patterns](../../swift-canon/references/anti-patterns.md); do not renumber them or hand-edit generated output.
 
 ## 3. Truth in UI and product surfaces
 
-Never let demo gloss turn into product lies.
+Never let demo gloss become product lies. Do not claim shipped for spec, placeholders, unwired probes, aspirational backends, unavailable brokers or unverified capabilities. Label `planned`, `partial`, `unwired`, `unverified`, `placeholder` or `demo` to match evidence. A healthy static sample or successful build is not live capability execution.
 
-### Do not claim shipped if it is:
-- spec only
-- placeholder data
-- unwired probe state
-- aspirational backend surface
-- future capability name with no live implementation
+Clients/satellite agents see stable capability IDs only. Keep provider/model/tracker brands, raw storage selection, secrets/configuration and operational details behind typed boundaries. `infer.write` remains a deprecated episodic-store alias, not LLM generation. Keep all six control-plane pillars in view without pretending every pillar is complete. Context7 prose is non-prescriptive, not a core implementation/dependency claim.
 
-### Do not leak behind-the-curtain internals when contract says not to:
-- provider model names
-- provider brand names
-- raw storage/vendor brand details when the UI is supposed to show stable capability or store abstractions
-- secret-bearing implementation details
-
-If the real state is incomplete, say `spec`, `planned`, `unwired`, `placeholder`, or `demo`.
+Call the capability first; if unavailable, report the gap before a deliberate scoped fallback. Missing visibility is private and credential/cloak content internal. Never leak real home/host/channel/workspace IDs, fleet/operator locations, topology or personal signatures into this public product projection. Follow [public-repo rules](../../../../docs/PUBLIC-REPO-RULES.md).
 
 ## 4. Snapshot and visual proof law
 
-For PRs with visual/UI changes or snapshot changes:
+Changed behavior needs rendered sequence/flow proof; pure docs/nonbehavior changes may state truthful N/A. Changed UI/snapshots need a **gallery in the PR body**, not only a comment. Use sanitized committed repo-backed assets/revision-pinned URLs; verify actual rendering before claiming the gallery works. No private artifact links.
 
-- include a **gallery in the PR body**
-- use committed, repo-backed images or committed gallery assets
-- do not rely on private artifact links
-- do not bury the only proof in a review comment
+Label evidence explicitly:
 
-Be explicit about what the images are:
+- **Recorded snapshot baselines** — regression artifacts from the verifying environment
+- **Actual review renders / package-surface proofs** — affected-surface renders from the stated revision, not automatically authoritative baselines
 
-- **recorded snapshot baselines** when they are true snapshots committed for regression proof
-- **package-surface proofs for review** when they are representative renders/screens, not authoritative baselines
+Inspect non-void content, compile/test execution and artifact provenance where recording is required. Unchanged bytes alone prove neither failed recording nor fresh rendering. Derive settled content synchronously from app-owned fixtures/policy, not hoping `.task` fired or writing get-only system Reduce Motion/SPI. Motion needs temporal proof and reduced-motion review; stills cannot prove timing or operability.
 
-If a PR does not change visual/UI surfaces, do not run or expand snapshot burden by default.
+No default snapshot burden for nonvisual/docs changes. See [testing](testing.md), [previews](previews.md) and [motion/haptics](motion-haptics.md).
 
 ## 5. Merge hygiene
 
-- No merge while substantive unresolved comments remain.
-- COMMENTED review with real findings still blocks if the substance is unresolved.
-- Reply to threads point-by-point.
-- Resolve only after the code or scope disposition truly addresses the concern.
+Merge only with **required CI green + no unresolved substantive review comments in bodies or threads + required milestone proofs present**. COMMENTED findings count. Zero unresolved threads alone is insufficient; inspect bodies and reviewer follow-ups even inside resolved threads.
 
-Green CI is necessary, not sufficient.
+Reply point-by-point. Resolve only after the code or a scope disposition with reviewer agreement addresses the concern. Required CI is necessary, not sufficient; never declare all CI green from a focused local docs check or an unrun suite.
 
 ## 6. Andromeda repo law
 
-- Swift-first repo: if it can be Swift, it should be Swift.
-- No bash implementation surface for project-maintained automation.
-- Keep visibility and honesty intact: observable states, honest status, no fake success.
-- Respect package boundaries and modularity. A package PR should not casually bleed into unrelated targets.
+- Swift-first implementation: operational automation belongs in typed Swift modules/CLIs/installers; no project-maintained shell/Python automation added under this overlay. Documentation command snippets are not maintained automation.
+- No invisible launch jobs, watchdogs or hidden daemons. Background work needs visible status, owner, telemetry, controls and bounded lifecycle.
+- Meaningful decisions use privacy-safe typed event metadata and consistent glyphs through one event surface/OSLog bridge where required. Glyphs supplement machine-readable state; keep bounded journal/export budgets. See [upstream logging](../../swift-canon/references/logging.md).
+- Respect package modularity and the [design contract](../../../../DESIGN.md); no raw colors or import cycles to obtain tokens.
+- Generated code remains generated; effects authorize before privileged mutation, retries are bounded, cancellation/idempotency are explicit, and schema changes need migrations/decisions.
 
 ## 7. CI review law
 
-Prefer CI that reflects the diff:
+Prefer CI that reflects the diff: reuse eligible SwiftPM artifacts, avoid redundant resolution and always-on unrelated E2E, and keep gating legible. Optimization must not hide skipped/failed steps or unmet required checks.
 
-- cache shared SwiftPM artifacts
-- avoid redundant dependency resolution when manifests did not change
-- avoid always-on E2E when changed paths do not justify it
-- keep gating explicit so reviewers can trust what was and was not exercised
+Q14 is exhaustive **affected-contract** proof, not every suite: enumerate contracts, run the smallest relevant check once, expand only for observed failure/flake/uncovered cases, and record exact commands/results/gaps. Critical changed E2E paths need actual execution receipts. Pure docs use focused metadata/link/scope checks.
 
-Optimization must not make truth worse. Faster CI is good only if the lane semantics stay legible and honest.
+Distinguish policy from enforcement. The refreshed canonical gate documents the shipped pre-commit scope (staged artifacts, optional Swift formatting, lockfile warnings), not all 15 questions or `REVIEWED=1`. Hook installation and complete CI enforcement require separate evidence; proposed rules stay aspirational until verified. Do not install hooks/tools or change workflows merely to validate this documentation.

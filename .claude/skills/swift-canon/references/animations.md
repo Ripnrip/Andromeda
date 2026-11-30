@@ -1,8 +1,10 @@
 # Animations
 
-> Provenance note: patterns below marked **[VK]** are battle-tested in
-> VibeKit (`~/Developer/VibeKit`, the living pattern library); **[ML]**
-> in Morphling (`~/Developer/Morphling`, floating shape-morphing HUD).
+Updated: 2026-11-30
+
+> Historical provenance: patterns marked **[VK]** were attributed to
+> VibeKit, the pattern library; **[ML]** to Morphling's shape-morphing HUD.
+> This refresh does not claim those external implementations were revalidated.
 > Full component inventory: VibeKit `UI-LESSONS.md`.
 
 ## Core rules
@@ -11,7 +13,8 @@
 - `withAnimation` for event-driven changes (taps, gestures)
 - Prefer **transforms** (`scale`, `offset`, `rotation`) over `frame` animation
 - Transitions paired with animation **outside** conditional structure
-- Later `.animation` in tree wins over earlier (implicit override)
+- Scope animations to the intended changing value/subtree; modifiers alter
+  transactions through the hierarchy, not a universal "last animation wins" rule
 - **[VK] Reduce Motion everywhere or it's not done**: every animated view
   reads `@Environment(\.accessibilityReduceMotion)` and passes `nil`
   animation or instant-set when true. See the `reduceMotion ? nil : .spring(...)`
@@ -45,12 +48,23 @@ Named, reusable spring recipes (motion.dev feel, native):
 Bounce-with-recover pattern (tap feedback that returns on its own):
 
 ```swift
-withAnimation(.spring(response: 0.25, dampingFraction: 0.45)) { bounce = true }
-Task {
-    try? await Task.sleep(for: .milliseconds(180))
-    withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { bounce = false }
+bounceTask?.cancel() // Own this Task<Void, Never>? and cancel on teardown.
+withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.45)) {
+    bounce = !reduceMotion
+}
+bounceTask = Task { @MainActor in
+    do { try await Task.sleep(for: .milliseconds(180)) }
+    catch { return } // Cancellation must not trigger a stale recovery mutation.
+    guard !Task.isCancelled else { return }
+    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.5)) {
+        bounce = false
+    }
 }
 ```
+
+Cancel/reset the owned task when the view disappears, motion preferences change,
+or another interaction supersedes it. These snippets illustrate patterns; they
+are not standalone compiled components.
 
 ## Drag with spring-back [VK]
 
@@ -58,18 +72,26 @@ Task {
 .gesture(
     DragGesture()
         .onChanged { offset = $0.translation }
-        .onEnded { _ in withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { offset = .zero } }
+        .onEnded { _ in
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.5)) {
+                offset = .zero
+            }
+        }
 )
 ```
 
-Always add `.accessibilityHint("Draggable; springs back when released")` —
-drag-only interactions are invisible to VoiceOver otherwise.
+An accessibility hint describes behavior but does not make a drag operable.
+Provide an equivalent button, adjustable action, or named accessibility action,
+and keyboard support where the drag changes meaningful state.
 
 ## Animated layout switch (grid ↔ list) [VK]
 
-Same `ForEach` identity inside both layouts; a single `.animation(..., value: grid)`
-on the container morphs between `LazyVGrid` and `VStack` — no transitions needed.
-Do NOT give items new ids per layout or the morph becomes remove+insert.
+Keep stable item IDs, but switching between conditional `LazyVGrid` and `VStack`
+branches does not by itself preserve structural identity or guarantee a morph.
+Use `AnyLayout` with compatible `Layout` types when it can retain one subtree;
+for a lazy grid/list switch, deliberately coordinate matched geometry or use an
+honest transition. Don't regenerate IDs per layout. Test the actual transition
+and a reduced-motion fallback rather than inferring continuity from shared IDs.
 
 ## Transitions
 
@@ -136,7 +158,7 @@ interpolates the path. Frame size changes ride the same spring as the shape.
 ```swift
 struct BlobShape: Shape {
     var wildness: CGFloat   // 0.0 = circle … 1.0 = wild abstract star
-    var sides: Int          // 3 triangle-ish … 32+ = round
+    var sides: CGFloat      // continuous interpolation; round only for topology
     var phase: CGFloat      // animated over time for organic wobble
     func path(in rect: CGRect) -> Path {
         // polar polygon: r * (1 - wildness*0.5*(0.5+0.5*sin(3t+phase…)))
@@ -161,34 +183,50 @@ extension BlobShape {
         get { AnimatablePair(wildness, AnimatablePair(sides, phase)) }
         set {
             wildness = newValue.first
-            sides = Int(newValue.second.first.rounded())
+            sides = newValue.second.first
             phase = newValue.second.second
         }
     }
 }
-// store `sides` as CGFloat in the Shape; snap with .rounded() in the setter
+// Round only when constructing a discrete vertex count in path(in:).
 ```
+
+Changing vertex count can still jump topology; use fixed compatible sampling
+when a genuinely smooth path morph is required. The path above is a historical
+geometry sketch, not a complete implementation.
 
 ## Escalating morph theater (sequenced form chain) [ML]
 
 The "dance between forms" pattern — orb → wild dance → snap to target:
 
 ```swift
-func escalate(to target: Form) async {
+func escalate(to target: Form) async throws {
+    try Task.checkCancellation()
+    if reduceMotion {
+        form = target; wildness = target == .orb ? 0.12 : 0.3
+        scanline = false
+        return
+    }
+    defer { scanline = false }
     withAnimation(.easeIn(duration: 0.5)) { form = .dance; wildness = 0.85 }
     burstParticles()
-    try? await Task.sleep(for: .milliseconds(1300))   // dance (timer animates phase)
+    try await Task.sleep(for: .milliseconds(1300))   // cancel before advancing
+    try Task.checkCancellation()
     withAnimation(.spring(response: 0.4, dampingFraction: 0.55)) {
         form = target; wildness = target == .orb ? 0.12 : 0.3
     }
     popParticles(); beamSweepNow()
     if target == .card {                              // scanline "thinking" shimmer
         scanline = true
-        try? await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(900))
         withAnimation { scanline = false }
     }
 }
 ```
+
+Run UI mutations on MainActor and serialize ownership of the sequence. Cancel
+the old sequence before replacement and reset its transient effects; a timer
+delay must never stand in for actual task progress or backend completion.
 
 Rules: continuous idle (breathing orb, wobble timer @30fps advancing `phase`)
 + discrete event escalation + celebration punctuation (particles, beam sweep,
@@ -199,21 +237,28 @@ building celebration effects — it's a taste call, not a default.
 
 - Borderless `NSPanel` (`.nonactivatingPanel`, `.floating` level,
   `collectionBehavior` `[.canJoinAllSpaces, .stationary]`) hosting SwiftUI —
-  floats over all windows/spaces like a companion.
+  configures a utility overlay, not a guarantee above all system/full-screen windows.
 - Overlay content sits on `ignoresSafeArea` gradient backdrop; summon/dismiss
   via asymmetric scale+opacity transition (above).
 
 ## Completion (iOS 17+)
 
-Use `.transaction(value:)` for animation completion reexecution.
+Use `withAnimation(_:completionCriteria:_:completion:)` (iOS 17+/macOS 14+)
+or `Transaction.addAnimationCompletion` for animation completion, not
+`.transaction(value:)` as a completion callback. The completion can run
+immediately when no animation is created; it does not prove a service operation
+completed. Keep domain progress separate from visual timing.
 
 ## Performance
 
 - No per-frame layout animation
-- `symbolEffect(.rotate, isActive:)` for spinners (iOS 17+ / macOS 14+)
+- `symbolEffect(.rotate, isActive:)` requires iOS 18+ / macOS 15+;
+  use a supported/static fallback at the iOS 17/macOS 14 floor
 - **[ML]** continuous ambient loops (wobble/breathing) via one 30fps
-  `Timer` mutating a phase `@State` — cheap, pausable, and everything
-  (shape, shimmer offset, glow pulse) derives from that one value.
+  timing source can share a phase for shape/shimmer/glow. Prefer deriving
+  drawing from `TimelineView` time where appropriate; keep rendering pure,
+  pause when hidden/inactive or reduced-motion, and invalidate any owned timer.
+  Frame rate alone is not proof of cheap rendering — measure the affected view.
 - **[VK]** video is the proof artifact for animation work — screenshots
   don't prove motion (canon: UI builds deliver video/screenshot proof).
   Fragility note: `simctl recordVideo` must be SIGINT'd at the real pid and
@@ -228,3 +273,14 @@ Use `.transaction(value:)` for animation completion reexecution.
 ```
 
 See `motion-haptics.md`.
+
+For still previews/snapshots, derive settled content directly from a public
+app-owned input; don't rely on a `.task` firing or write system environment SPI.
+Motion changes need a scoped recording plus reduced-motion review; docs-only
+changes do not require broad snapshots. Recorded baselines and actual review
+renders are different evidence; see `testing.md`.
+
+## Official guidance
+
+- [Animation completion](https://developer.apple.com/documentation/swiftui/withanimation%28_:completioncriteria:_:completion:%29)
+- [RotateSymbolEffect](https://developer.apple.com/documentation/symbols/rotatesymboleffect)

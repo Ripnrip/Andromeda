@@ -1,11 +1,15 @@
 # Accessibility
 
+Updated: 2026-11-30
+
+Read [upstream accessibility](../../swift-canon/references/accessibility.md) and [typography](../../swift-canon/references/typography.md). Product-specific spoken copy belongs to [domain context](anima-delegation.md); expose stable capabilities and honest state, not private providers/configuration.
+
 ## Controls
 
-- **`Button`** over `onTapGesture` — free VoiceOver + keyboard
-- `accessibilityLabel` when default label unclear
-- `accessibilityHint` for non-obvious outcomes
-- `accessibilityAddTraits(.isButton)` on custom tappables
+- Prefer Button over onTapGesture for native activation, VoiceOver, focus and keyboard behavior.
+- Supply a meaningful label; use hints for non-obvious outcomes.
+- `.isButton` traits alone do not implement keyboard activation or a complete control.
+- Custom drag/adjustment needs equivalent accessible actions and input methods; hints alone are not operability.
 
 ## Grouping
 
@@ -13,23 +17,25 @@
 .accessibilityElement(children: .combine)
 ```
 
-Join related text for single swipe stop.
+Combine related text when it improves reading order, not independently actionable controls.
 
-## Dynamic Type
+## Text and layout
 
 ```swift
 @ScaledMetric(relativeTo: .body) private var spacing: CGFloat = 8
 ```
 
-Never fixed `.font(.system(size: 12))` for body content.
+Use semantic fonts and repository design tokens, wrapping/stacking for large text and localization. Do not shrink meaningful content into fixed tiny text. Respect supported Dynamic Type/Bold Text; macOS native sizing/window resizing needs separate review.
 
 ## Custom controls
 
 ```swift
 .accessibilityRepresentation {
-    Button("…") { action() }
+    Button("Perform action") { action() }
 }
 ```
+
+Match the visible action, value and enabled state.
 
 ## Announcements
 
@@ -37,25 +43,18 @@ Never fixed `.font(.system(size: 12))` for body content.
 AccessibilityNotification.Announcement("Status changed").post()
 ```
 
-On meaningful **transitions** — not every refresh.
+Check platform availability and localize. Announce meaningful transitions, not every refresh or motion tick; do not duplicate native announcements or claim live success from demo state.
 
-## Reduce Motion
+## Motion and appearance
 
-Respect `accessibilityReduceMotion` — see `motion-haptics.md`.
+Read system Reduce Motion; use a static fully informative fallback and app-owned still inputs rather than writing get-only environment/SPI. Review contrast, transparency and non-color status cues. Haptics preference is separate. See [motion/haptics](motion-haptics.md).
 
-## Previews
+## Previews and proof
 
 ```swift
 #Preview {
-    MyView()
-        .environment(\.dynamicTypeSize, .accessibility3)
+    MyView().environment(\.dynamicTypeSize, .accessibility3)
 }
 ```
 
-## Testing
-
-VoiceOver rotor navigation + Dynamic Type XXL in manual QA; snapshot at `.accessibility3` optional.
-
-## Domain copy
-
-Spoken strings for product-specific states → domain skill. Patterns → here.
+This specimen checks layout at one size, not the entire accessibility experience. For changed controls, check VoiceOver reading order/actions, keyboard focus and dismissal, large/long content, and value announcements. Screenshots cannot prove operability. Use scoped rendering proof when relevant, not broad suites for docs-only edits; see [testing](testing.md).

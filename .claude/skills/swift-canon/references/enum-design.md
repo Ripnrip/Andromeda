@@ -1,5 +1,7 @@
 # Enum Design
 
+Updated: 2026-11-30
+
 Enums are one of Swift's biggest strengths. Use them aggressively where state is finite and meaningful.
 
 ## Rules
@@ -21,6 +23,10 @@ Enums are one of Swift's biggest strengths. Use them aggressively where state is
   matcher/AST enum owns the associated values (`.exact(path)` /
   `.prefix(path)`); the enumerable contract stays a rawValue enum driving
   iteration with exhaustive switches for effects.
+- Manual `CaseIterable` conformance is possible when a deliberate finite
+  catalog makes sense; do not pretend it enumerates every possible payload.
+- Assign explicit raw values for stable external keys. A source case rename
+  must not silently change serialized identifiers; use migrations for wire changes.
 - **Multi-match classification is not a single `switch`.** When one input
   can arm several rules (glob-fallthrough semantics), classification
   iterates typed rule cases; the compile-checked guarantees live in
@@ -64,6 +70,9 @@ struct SyncState {
 - Prefer exhaustive switches.
 - Do not use `default` to silence important compiler feedback.
 - For SDK/external/generated enums, only use unknown/default handling when forward compatibility truly requires it.
+- Use `@unknown default` for nonfrozen external enums when appropriate;
+  decoding an unknown raw value is a separate wire-contract policy. Preserve
+  unknown payloads explicitly when round-tripping them is required.
 
 ## Review questions
 
