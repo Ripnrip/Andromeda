@@ -60,7 +60,7 @@ This canon explicitly covers:
 1. `references/swiftui-state.md` — property wrappers, `@Observable`
 2. `references/swiftui-views.md` — extraction, performance, lists, sheets
 3. `references/animations.md` — motion, transitions, keyframes, springs, shape morphing (VibeKit/Morphling-proven)
-3b. `references/animated-components.md` — ready-made animated components (typewriter, glitch, swoosh, dots, counter, staged progress) — check BEFORE hand-rolling; VibeKit (`~/Developer/VibeKit`) is the living library
+3b. `references/animated-components.md` — ready-made animated components (typewriter, glitch, swoosh, dots, counter, staged progress) — check BEFORE hand-rolling; VibeKit (`<local-checkout>/VibeKit`) is the living library
 4. `references/motion-haptics.md` — haptics + Reduce Motion
 5. `references/typography.md` — SF Pro, hierarchy, metrics
 6. `references/accessibility.md` — VoiceOver, Dynamic Type

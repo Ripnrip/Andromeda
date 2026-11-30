@@ -1,109 +1,116 @@
 import Link from "next/link"
 import type { Metadata } from "next"
-import { Download } from "lucide-react"
+import { ArrowRight, Download, ExternalLink } from "lucide-react"
 import { LessonsShell } from "@/components/lessons-shell"
 import { StatusDot } from "@/components/status-dot"
-import { KIND_LABEL, LESSONS } from "@/lib/lessons"
+import { KIND_LABEL, LESSONS, LESSON_PACK } from "@/lib/lessons"
 
 export const metadata: Metadata = {
   title: "Lessons — Andromeda",
   description:
-    "Living fleet craft: Swift Canon, the 15-question review gate, PR templates, AndromedaUI, App Control, anti-patterns, and sequence-diagram law. Download the latest pack.",
+    "Living engineering craft: Swift Canon, the 15-question review gate, PR templates, native UI design, App Control, case studies, and sequence diagrams. Download the shipped skill packs and resources.",
 }
 
-const PACK = [
-  { href: "/lessons/pack/swift-review-gate.md", label: "swift-review-gate.md" },
-  { href: "/lessons/pack/swift-canon.md", label: "swift-canon.md" },
-  { href: "/lessons/pack/anti-patterns.md", label: "anti-patterns.md" },
-  { href: "/lessons/pack/PULL_REQUEST_TEMPLATE.md", label: "PULL_REQUEST_TEMPLATE.md" },
-  { href: "/lessons/pack/app-control.md", label: "app-control.md" },
-  { href: "/lessons/pack/swift-ui-design-resource.md", label: "swift-ui-design-resource.md" },
-  { href: "/lessons/pack/sequence-diagram.mmd", label: "sequence-diagram.mmd" },
-  { href: "/lessons/pack/README.md", label: "README.md" },
-]
+const LINK_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
+/** Render the complete lesson catalog and the deployment's downloadable resources. */
 export default function LessonsIndexPage() {
   return (
     <LessonsShell>
       <header className="max-w-2xl">
         <div className="mb-3 flex items-center gap-3">
-          <span className="h-px w-8 bg-primary/60" />
+          <span aria-hidden="true" className="h-px w-8 bg-primary/60" />
           <span className="font-mono text-xs uppercase tracking-[0.3em] text-primary">Living resource</span>
         </div>
-        <h1 className="text-balance font-serif text-5xl leading-[1.02] tracking-tight md:text-6xl">
+        <h1 className="text-balance font-serif text-4xl leading-[1.02] tracking-tight sm:text-5xl md:text-6xl">
           What we actually learned
         </h1>
-        <p className="mt-4 text-pretty leading-relaxed text-muted-foreground">
-          Not a blog. The fleet contract — canon, the 15-question gate, PR templates, AndromedaUI
-          rules, and how to drive the UI from tests and agents. Git is the source of truth. This
-          page is a projection. When a lesson changes, it changes in the same PR as the skill.
+        <p className="mt-5 text-pretty leading-relaxed text-muted-foreground">
+          Not a blog. The engineering contract — canon, the 15-question gate, PR templates,
+          native UI craft, and how to drive the UI from tests and agents. Git is the source
+          of truth. This page is a projection. Lessons change in the same PR as the skill.
         </p>
+        <div className="mt-6 flex flex-wrap items-center gap-4">
+          <Link href="#pack" className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-medium hover:border-primary/50 hover:text-primary ${LINK_FOCUS}`}>
+            <Download aria-hidden="true" className="h-4 w-4" />
+            Browse download pack
+          </Link>
+          <span className="font-mono text-xs text-muted-foreground">{LESSONS.length} lessons · ZIP + Markdown</span>
+        </div>
       </header>
 
-      <div className="mt-10 overflow-x-auto rounded-2xl border border-border bg-card/40">
-        <table className="w-full min-w-[640px] text-left text-sm">
-          <thead>
-            <tr className="border-b border-border font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              <th className="px-4 py-3 font-medium">Artifact</th>
-              <th className="px-4 py-3 font-medium">Kind</th>
-              <th className="px-4 py-3 font-medium">Honesty</th>
-              <th className="px-4 py-3 font-medium">Get</th>
-            </tr>
-          </thead>
-          <tbody>
-            {LESSONS.map((l) => (
-              <tr key={l.slug} className="border-b border-border/60 last:border-0">
-                <td className="px-4 py-3">
-                  <Link href={`/lessons/${l.slug}`} className="font-medium hover:text-primary">
-                    {l.title}
-                  </Link>
-                  <p className="mt-0.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-                    {l.summary}
-                  </p>
-                </td>
-                <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{KIND_LABEL[l.kind]}</td>
-                <td className="px-4 py-3">
-                  <StatusDot status={l.status} withLabel />
-                </td>
-                <td className="px-4 py-3">
-                  {l.downloads[0] ? (
+      <section aria-labelledby="catalog-heading" className="mt-14 border-t border-border/60 pt-10">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="catalog-heading" className="font-serif text-3xl tracking-tight">The lesson catalog</h2>
+          <p className="text-xs text-muted-foreground">Artifact status, not overall product readiness.</p>
+        </div>
+        <ul className="mt-6 divide-y divide-border/60 overflow-hidden rounded-xl border border-border bg-card">
+          {LESSONS.map((lesson) => {
+            const resource = lesson.downloads[0]
+            return (
+              <li key={lesson.slug} className="grid gap-5 p-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                <div className="min-w-0">
+                  <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{KIND_LABEL[lesson.kind]}</span>
+                    <StatusDot status={lesson.status} withLabel />
+                  </div>
+                  <h3>
+                    <Link href={`/lessons/${lesson.slug}`} className={`group inline-flex items-center gap-2 rounded-sm text-lg font-medium hover:text-primary ${LINK_FOCUS}`}>
+                      <span className="break-words">{lesson.title}</span>
+                      <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                    </Link>
+                  </h3>
+                  <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">{lesson.summary}</p>
+                </div>
+                <div className="md:max-w-52">
+                  {resource ? (
                     <a
-                      href={l.downloads[0].href}
-                      download={l.downloads[0].filename}
-                      className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
+                      href={resource.href}
+                      download={resource.filename}
+                      target={resource.filename ? undefined : "_blank"}
+                      rel={resource.filename ? undefined : "noreferrer"}
+                      aria-label={resource.filename ? `Download ${resource.filename}` : `Open ${lesson.title} repository (new tab)`}
+                      className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-3 text-sm hover:border-primary/50 hover:text-primary md:w-auto ${LINK_FOCUS}`}
                     >
-                      <Download className="h-3.5 w-3.5" />
-                      {l.downloads[0].label}
+                      {resource.filename ? <Download aria-hidden="true" className="h-4 w-4 shrink-0" /> : <ExternalLink aria-hidden="true" className="h-4 w-4 shrink-0" />}
+                      {resource.filename ? `Download ${resource.filename.endsWith(".zip") ? "ZIP" : resource.filename.endsWith(".mmd") ? "Mermaid" : "Markdown"}` : "Open repository"}
                     </a>
                   ) : (
-                    <span className="font-mono text-xs text-muted-foreground">read only</span>
+                    <Link href={`/lessons/${lesson.slug}`} className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-foreground md:w-auto ${LINK_FOCUS}`}>
+                      Read lesson <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                    </Link>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </section>
 
-      <section id="pack" className="mt-14 scroll-mt-24">
-        <h2 className="font-serif text-3xl tracking-tight">Download pack</h2>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          Drop these into <code className="font-mono text-foreground">~/.agents/skills/</code>,{" "}
-          <code className="font-mono text-foreground">.claude/skills/</code>, or{" "}
-          <code className="font-mono text-foreground">.github/</code>. They are the copies this
-          site ships — if git moved on, prefer the GitHub tree linked on each lesson.
+      <section id="pack" aria-labelledby="pack-heading" className="mt-14 scroll-mt-64 border-t border-border/60 pt-10 sm:scroll-mt-44 xl:scroll-mt-24">
+        <p className="font-mono text-xs uppercase tracking-[0.3em] text-primary">Take the craft with you</p>
+        <h2 id="pack-heading" className="mt-3 font-serif text-3xl tracking-tight">Download pack</h2>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+          ZIPs are installable skill trees, not renamed markdown files. Unzip them into your
+          agent&rsquo;s skills directory. Markdown copies are for reading; the PR template belongs
+          in <code className="break-all font-mono text-foreground">.github/</code>. Start with the README for placement and usage.
         </p>
-        <ul className="mt-5 divide-y divide-border/60 rounded-2xl border border-border bg-card/40">
-          {PACK.map((f) => (
-            <li key={f.href} className="flex items-center justify-between gap-4 px-4 py-3">
-              <span className="font-mono text-sm">{f.label}</span>
-              <a
-                href={f.href}
-                download
-                className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
-              >
-                <Download className="h-3.5 w-3.5" />
-                download
+        <p className="mt-4 rounded-xl border border-partial/30 bg-partial/5 p-4 text-sm leading-relaxed text-muted-foreground">
+          <span className="font-mono text-xs uppercase tracking-wider text-partial">Caveat</span>{" "}
+          These are the resources shipped by this deployment. If git has moved on, use the source
+          linked on each lesson. Downloading a skill does not mean the Skills control-plane pillar is complete.
+        </p>
+        <ul className="mt-6 divide-y divide-border/60 rounded-xl border border-border bg-card">
+          {LESSON_PACK.map((file) => (
+            <li key={file.href} className="flex flex-col gap-3 p-6 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="break-all font-mono text-sm">{file.label}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {file.filename?.endsWith(".zip") ? "ZIP · Installable skill tree" : file.filename?.endsWith(".mmd") ? "Mermaid · Editable diagram source" : "Markdown · Readable resource"}
+                </p>
+              </div>
+              <a href={file.href} download={file.filename} aria-label={`Download ${file.filename}`} className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:border-primary/50 hover:text-primary ${LINK_FOCUS}`}>
+                <Download aria-hidden="true" className="h-4 w-4" /> Download
               </a>
             </li>
           ))}

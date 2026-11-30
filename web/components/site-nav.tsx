@@ -12,34 +12,42 @@ const LINKS = [
   { href: "/#roadmap", label: "Roadmap" },
 ]
 
-export function SiteNav() {
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+
+/** Keep product navigation available at every width, including lesson detail routes. */
+export function SiteNav({ activeSection }: { activeSection?: "lessons" } = {}) {
   return (
-    <header className="sticky top-0 z-50 border-b border-border/60 bg-background/70 backdrop-blur-xl">
-      <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-        <SoundLink href="/" className="flex items-center gap-2.5">
-          <Wordmark size="sm" />
-          <span className="hidden rounded-full border border-partial/40 bg-partial/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-partial sm:inline">
-            Coming soon
-          </span>
-        </SoundLink>
-        <div className="hidden items-center gap-1 md:flex">
-          {LINKS.map((l) => (
-            <SoundLink
-              key={l.href}
-              href={l.href}
-              className="rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              {l.label}
+    <header className="sticky top-0 z-50 border-b border-border/60 bg-background/95 backdrop-blur-xl">
+      <nav aria-label="Primary" className="mx-auto max-w-6xl px-6">
+        <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 py-3">
+          <SoundLink href="/" aria-label="Andromeda home" className={`inline-flex min-h-11 shrink-0 items-center gap-2.5 rounded-lg ${FOCUS}`}>
+            <Wordmark size="sm" />
+            <span className="hidden rounded-full border border-partial/40 bg-partial/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-partial sm:inline xl:hidden">
+              Coming soon
+            </span>
+          </SoundLink>
+          <div className="hidden items-center gap-0.5 xl:flex">
+            {LINKS.map((link) => (
+              <SoundLink key={link.href} href={link.href} aria-current={activeSection === "lessons" && link.href === "/lessons" ? "page" : undefined} className={`inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm hover:bg-secondary hover:text-foreground ${activeSection === "lessons" && link.href === "/lessons" ? "bg-secondary text-foreground" : "text-muted-foreground"} ${FOCUS}`}>
+                {link.label}
+              </SoundLink>
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center gap-2 [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-ring motion-reduce:[&_svg]:transition-none">
+            <SoundToggle />
+            <ThemeToggle />
+            <SoundLink href="/#waitlist" className={`hidden min-h-11 items-center rounded-xl bg-primary px-4 py-3 text-sm font-medium text-primary-foreground sm:inline-flex ${FOCUS}`}>
+              Request access
+            </SoundLink>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1 border-t border-border/60 py-2 xl:hidden">
+          {LINKS.map((link) => (
+            <SoundLink key={link.href} href={link.href} aria-current={activeSection === "lessons" && link.href === "/lessons" ? "page" : undefined} className={`inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm hover:bg-secondary hover:text-foreground ${activeSection === "lessons" && link.href === "/lessons" ? "bg-secondary text-foreground" : "text-muted-foreground"} ${FOCUS}`}>
+              {link.label}
             </SoundLink>
           ))}
-        </div>
-        <div className="flex items-center gap-3">
-          <SoundToggle />
-          <ThemeToggle />
-          <SoundLink
-            href="/#waitlist"
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-transform hover:scale-[1.02]"
-          >
+          <SoundLink href="/#waitlist" className={`inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium text-primary sm:hidden ${FOCUS}`}>
             Request access
           </SoundLink>
         </div>
