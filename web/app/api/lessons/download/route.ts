@@ -2,12 +2,12 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { NextResponse } from "next/server"
 
-// Bundles live next to this route so the Vercel function can see them.
-// The old route tarred `.claude/skills` from the repo parent, which is
-// outside the `web/` deploy root and 404s in production.
-const BUNDLES = path.join(process.cwd(), "app/api/lessons/download/bundles")
+export const runtime = "nodejs"
 
-const ARTIFACTS: Record<string, { file: string; type: string; filename: string }> = {
+// Fixed build artifacts are traced into the deployment; no repository-parent reads
+// or runtime archive subprocesses are needed by this public download endpoint.
+const BUNDLES = path.join(process.cwd(), "app/api/lessons/download/bundles")
+const ARTIFACTS = {
   "swift-review-gate": {
     file: "swift-review-gate.zip",
     type: "application/zip",
@@ -28,38 +28,63 @@ const ARTIFACTS: Record<string, { file: string; type: string; filename: string }
     type: "text/markdown; charset=utf-8",
     filename: "app-control.md",
   },
+} as const
+
+type ArtifactName = keyof typeof ARTIFACTS
+
+type DownloadEvent = "rejected" | "served" | "missing" | "failed"
+const EVENTS = {
+  rejected: { glyph: "🚫", name: "lessons.download.rejected", summary: "Unknown artifact rejected." },
+  served: { glyph: "📦", name: "lessons.download.served", summary: "Published artifact served." },
+  missing: { glyph: "⚠️", name: "lessons.download.missing", summary: "Published artifact is missing from this build." },
+  failed: { glyph: "❌", name: "lessons.download.failed", summary: "Published artifact could not be read." },
+} satisfies Record<DownloadEvent, { glyph: string; name: string; summary: string }>
+
+/** Emits only fixed decision metadata, never request values, paths or error objects. */
+function record(event: DownloadEvent) {
+  const metadata = EVENTS[event]
+  const message = `${metadata.glyph} ${metadata.name}: ${metadata.summary}`
+  if (event === "failed") console.error(message)
+  else if (event === "missing") console.warn(message)
+  else console.info(message)
 }
 
+/** Checks own membership so prototype keys cannot select an arbitrary artifact. */
+function isArtifactName(name: string): name is ArtifactName {
+  return Object.hasOwn(ARTIFACTS, name)
+}
+
+/** Serves one fixed deploy-local bundle, preserving bytes and safe response metadata. */
 export async function GET(request: Request) {
   const name = new URL(request.url).searchParams.get("artifact") ?? ""
-  const artifact = ARTIFACTS[name]
-  if (!artifact) {
+  if (!isArtifactName(name)) {
+    record("rejected")
     return NextResponse.json(
       { error: "unknown artifact", available: Object.keys(ARTIFACTS) },
       { status: 404 },
     )
   }
 
-  const absolute = path.join(BUNDLES, artifact.file)
-  if (!absolute.startsWith(BUNDLES + path.sep)) {
-    return NextResponse.json({ error: "invalid path" }, { status: 400 })
-  }
-
+  const artifact = ARTIFACTS[name]
   try {
-    const bytes = await readFile(absolute)
-    return new NextResponse(bytes, {
+    const bytes = await readFile(path.join(BUNDLES, artifact.file))
+    record("served")
+    return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
         "Content-Type": artifact.type,
         "Content-Disposition": `attachment; filename="${artifact.filename}"`,
         "Content-Length": String(bytes.byteLength),
         "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
       },
     })
-  } catch {
+  } catch (error) {
+    const missing = error instanceof Error && "code" in error && error.code === "ENOENT"
+    record(missing ? "missing" : "failed")
     return NextResponse.json(
-      { error: `artifact not present in this build: ${artifact.file}` },
-      { status: 404 },
+      { error: missing ? "artifact not present in this build" : "download unavailable" },
+      { status: missing ? 404 : 500 },
     )
   }
 }

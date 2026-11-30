@@ -77,7 +77,7 @@ public struct LaunchEntityRegistry: Sendable {
     /// 📜 Canonical seed list from ANDROMEDA-SURFACE-AREA §G + HAB-42 habitat ghosts + Mini isolated lane.
     public static func catalogSeeds(
         launchAgentsDirectory: String = ("~/Library/LaunchAgents" as NSString).expandingTildeInPath,
-        opsDirectory: String = "/Users/<user>/Developer/multibrain/ops"
+        opsDirectory: String = ("~/Developer/multibrain/ops" as NSString).expandingTildeInPath
     ) -> [LaunchEntity] {
         let live: (String) -> String = { label in
             "\(launchAgentsDirectory)/\(label).plist"
@@ -104,6 +104,15 @@ public struct LaunchEntityRegistry: Sendable {
                 schedule: .interval(seconds: 3600),
                 hostRole: .hub,
                 purpose: "Hourly healthcheck + Telegram alert gate"
+            ),
+            LaunchEntity(
+                slug: "svc.letta.oauth-keepalive",
+                label: "com.andromeda.letta-oauth-keepalive",
+                kind: .service,
+                plistPath: live("com.andromeda.letta-oauth-keepalive"),
+                schedule: .keepAlive,
+                hostRole: .hub,
+                purpose: "Refresh Letta Cloud OAuth every 2h and reload the computer listener before sign-out"
             ),
             LaunchEntity(
                 slug: "svc.letta",

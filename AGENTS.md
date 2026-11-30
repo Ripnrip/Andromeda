@@ -18,6 +18,10 @@ content is internal. Context7 has no implementation/code presence; documentation
 references are non-prescriptive. It may only be an optional future MCP/skill adapter,
 never a core dependency.
 
+## Design system
+
+`DESIGN.md` (repo root) is the design contract for every surface — website, macOS/SwiftUI, and CLI/TUI. Read it before generating UI; never use raw colours. Token changes land in `DESIGN.md`, `web/app/globals.css`, and `Sources/AndromedaBrand/AndromedaPalette.swift` in the same commit — `DesignTokenParityTests` fails otherwise. `Packages/AndromedaUI` and `Packages/AndromedaOrchestrator` can't import `AndromedaBrand`, so each reads the same tokens through its own `DesignToken` enum, held to `DESIGN.md` by that package's parity test; a token change updates both `DesignToken.swift` files too. Never write a `Color(red:…)` literal — the `raw-color-literal` canon lint is an error and fails CI.
+
 ## Project tracking
 
 **Operator/meta-agent only** (not client tool menus): Linear (`BIN-*`) ∪ Multica Habitat (`HAB-*`) ∪ Slack `#projects` (`<channel>`). Cross-link, don't triple-duplicate. Canonical map + **routing permutation guide**: `docs/ANIMA-PROJECT-LINKS.md` (§ Routing guide). App clients use `project.state.*` CRUD instead.
@@ -60,6 +64,7 @@ cd Packages/MemoryKit && swift test
 ## Engineering Rules
 
 - Prefer Swift strict-concurrency correctness, typed identifiers, rich enums, protocol boundaries, actors for shared mutable state, initializer injection, and OSLog diagnostics.
+- **Abstraction before plumbing.** When a procedure fans out to N backends (memory stores, telemetry sinks), call the Andromeda capability first (`memory.store` / `memory.journal` / `memory.session_dump` behind the curtain) — one call, distribution owned by the control plane. Drive a backend directly only when the pillar reports not-ready, and report that gap loudly: the gap is the battle-test finding, not a reason to route around the pillar. If you find yourself making multiple calls to backends the charter says are behind the curtain, you are working at the wrong layer.
 - Add function-level comments for generated code and detailed comments for tests.
 - Keep retries bounded, cancellation respected, operations idempotent where replay is possible, and failures observable.
 - Never silently change schemas or configuration formats; add ADRs and migrations.

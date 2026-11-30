@@ -12,7 +12,7 @@ struct AndromedaRuntimeCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "andromeda-runtime",
         abstract: "Runnable Andromeda Runtime v2 server.",
-        subcommands: [Serve.self, Setup.self, Doctor.self, TestFlight.self],
+        subcommands: [Serve.self, Setup.self, Doctor.self, TestFlight.self, Control.self],
         defaultSubcommand: Serve.self
     )
 }
@@ -75,6 +75,9 @@ struct Serve: AsyncParsableCommand {
     @Flag(name: .long, help: "Allow write operations (GitHub POST/PATCH/PUT/DELETE, Slack writes) through the tools broker. Env: ANDROMEDA_TOOLS_AUTOMATION=1.")
     var automationAllowed = false
 
+    @Flag(name: .long, help: "Host core-memory ingress inside this serve process. Requires the MCP bearer — the runtime binds the tailnet. Env: ANDROMEDA_MEMORY_INGRESS=1. Does not install a LaunchAgent.")
+    var memoryIngress = false
+
     func run() async throws {
         LoggingSystem.bootstrap { label in
             var handler = StreamLogHandler.standardOutput(label: label)
@@ -132,11 +135,20 @@ struct Serve: AsyncParsableCommand {
             )
         }
 
+        let hostIngress = memoryIngress || env["ANDROMEDA_MEMORY_INGRESS"] == "1"
+        if hostIngress, mcpConfiguration == nil {
+            throw ValidationError(
+                "memory ingress requires ANDROMEDA_MCP_BEARER_TOKEN — serve binds 0.0.0.0 and will not expose unauthenticated writes"
+            )
+        }
+        let ingress = hostIngress ? MemoryIngressHost.make(logger: logger) : nil
+
         let server = try AndromedaRuntimeServer(
             configuration: AndromedaRuntimeConfiguration(host: host, port: port, mcp: mcpConfiguration),
             journalFileURL: URL(fileURLWithPath: journalPath),
             vaultDirectoryURL: vaultDir.map { URL(fileURLWithPath: $0) },
             qdrantBaseURL: qdrantBaseURL,
+            lettaIngress: ingress,
             logger: logger
         )
         try await server.run()
@@ -208,7 +220,7 @@ struct Setup: AsyncParsableCommand {
         let journal = journalPath
             ?? HostDefaults.env("ANDROMEDA_JOURNAL_PATH")
             ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Developer/AndromedaData/journal.jsonl").path
+            .appendingPathComponent("Developer/AndromedaData/journal.jsonl").path
         let vault = vaultDir
             ?? HostDefaults.env("ANDROMEDA_VAULT_DIR")
             ?? URL(fileURLWithPath: journal).deletingLastPathComponent().appendingPathComponent("vault").path
@@ -233,9 +245,9 @@ struct Setup: AsyncParsableCommand {
             ?? "http://127.0.0.1:\(HostDefaults.defaultPort)"
 
         #if os(macOS)
-        let menubarAvailable = true
+            let menubarAvailable = true
         #else
-        let menubarAvailable = false
+            let menubarAvailable = false
         #endif
 
         let plan = HostDiagnostics.setupPlan(
@@ -380,7 +392,7 @@ struct Doctor: AsyncParsableCommand {
         let journal = journalPath
             ?? HostDefaults.env("ANDROMEDA_JOURNAL_PATH")
             ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Developer/AndromedaData/journal.jsonl").path
+            .appendingPathComponent("Developer/AndromedaData/journal.jsonl").path
         let vault = vaultDir
             ?? HostDefaults.env("ANDROMEDA_VAULT_DIR")
             ?? URL(fileURLWithPath: journal).deletingLastPathComponent().appendingPathComponent("vault").path
@@ -409,11 +421,10 @@ struct Doctor: AsyncParsableCommand {
             ?? HostDefaults.env("ANDROMEDA_TEST_QDRANT_URL")
             ?? HostDefaults.env("ANDROMEDA_QDRANT_URL")
             ?? "http://localhost:6333"
-        let qdrantReachable: Bool?
-        if let qdrant = URL(string: qdrantString) {
-            qdrantReachable = await probes.isQdrantReachable(baseURL: qdrant)
+        let qdrantReachable: Bool? = if let qdrant = URL(string: qdrantString) {
+            await probes.isQdrantReachable(baseURL: qdrant)
         } else {
-            qdrantReachable = false
+            false
         }
 
         let bearer = HostDefaults.env("ANDROMEDA_MCP_BEARER_TOKEN") ?? ""
@@ -436,9 +447,9 @@ struct Doctor: AsyncParsableCommand {
         }
 
         #if os(macOS)
-        let menubarAvailable = true
+            let menubarAvailable = true
         #else
-        let menubarAvailable = false
+            let menubarAvailable = false
         #endif
 
         let report = HostDiagnostics.doctor(

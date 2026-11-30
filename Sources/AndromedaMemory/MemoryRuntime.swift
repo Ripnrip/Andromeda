@@ -40,6 +40,13 @@ public actor MemoryRuntime {
         try await journal.replay(after: nil).count
     }
 
+    /// Read-only count of records in the operational store. Snapshot source
+    /// for `/control/state` — never rebuilds from the journal (a rebuild
+    /// wipes the hot store mid-flight; a plain count must not mutate).
+    public func operationalRecordCount() async throws -> Int {
+        try await operationalStore.recordCount()
+    }
+
     public func remember(_ intent: RememberIntent) async throws -> MemoryRememberResponse {
         if let existing = try await recordForIdempotencyKey(intent.idempotencyKey) {
             try Self.validateIdempotentReplay(intent: intent, existing: existing)
@@ -352,7 +359,7 @@ public actor MemoryRuntime {
             metadata.keys.sorted().map { "\($0)=\(metadata[$0] ?? "")" }.joined(separator: ","),
         ].joined(separator: "|")
         let digest = SHA256.hash(data: Data(material.utf8))
-        return "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
+        return "sha256:" + digest.hexLowercase
     }
 
     private static func score(record: MemoryRecord, query: String, now: Date) -> Double {

@@ -13,17 +13,22 @@ let package = Package(
         .library(name: "AndromedaGateway", targets: ["AndromedaGateway"]),
         .library(name: "AndromedaHomeCore", targets: ["AndromedaHomeCore"]),
         .library(name: "AndromedaHUDCore", targets: ["AndromedaHUDCore"]),
+        .library(name: "AndromedaAppControl", targets: ["AndromedaAppControl"]),
         .library(name: "AndromedaDomain", targets: ["AndromedaDomain"]),
         .library(name: "AndromedaJournal", targets: ["AndromedaJournal"]),
         .library(name: "AndromedaMemory", targets: ["AndromedaMemory"]),
         .library(name: "AndromedaProjections", targets: ["AndromedaProjections"]),
         .library(name: "AndromedaSecrets", targets: ["AndromedaSecrets"]),
         .library(name: "AndromedaHostOps", targets: ["AndromedaHostOps"]),
+        .library(name: "AndromedaMCPHub", targets: ["AndromedaMCPHub"]),
         .library(name: "AndromedaTools", targets: ["AndromedaTools"]),
         .library(name: "AndromedaHTTP", targets: ["AndromedaHTTP"]),
         .library(name: "AndromedaClient", targets: ["AndromedaClient"]),
         .library(name: "AndromedaServer", targets: ["AndromedaServer"]),
         .executable(name: "andromeda", targets: ["AndromedaCLI"]),
+        .executable(name: "LettaChannels", targets: ["LettaChannels"]),
+        .executable(name: "LettaOAuthKeepalive", targets: ["LettaOAuthKeepalive"]),
+        .executable(name: "andromeda-mcp-shim", targets: ["AndromedaMCPShim"]),
         .executable(name: "andromeda-runtime", targets: ["AndromedaRuntimeCLI"]),
         .executable(name: "AndromedaHome", targets: ["AndromedaHome"]),
         .executable(name: "AndromedaHUD", targets: ["AndromedaHUD"]),
@@ -48,7 +53,7 @@ let package = Package(
             name: "AndromedaBrand",
             dependencies: [],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -61,7 +66,7 @@ let package = Package(
             name: "AndromedaDomain",
             dependencies: [],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -70,7 +75,7 @@ let package = Package(
                 "AndromedaDomain",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -81,7 +86,7 @@ let package = Package(
                 "AndromedaJournal",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -92,7 +97,7 @@ let package = Package(
                 "AndromedaMemory",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -101,7 +106,19 @@ let package = Package(
                 "AndromedaDomain",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .target(
+            name: "AndromedaMCPHub",
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .executableTarget(
+            name: "AndromedaMCPShim",
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -111,7 +128,7 @@ let package = Package(
                 .product(name: "AndromedaPowerKit", package: "AndromedaPowerKit"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -121,7 +138,7 @@ let package = Package(
                 "AndromedaSecrets",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -131,9 +148,10 @@ let package = Package(
                 "AndromedaMemory",
                 "AndromedaTools",
                 .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "Logging", package: "swift-log"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -143,7 +161,7 @@ let package = Package(
                 "AndromedaMemory",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -162,7 +180,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -185,11 +203,23 @@ let package = Package(
             ]
         ),
         .executableTarget(
+            name: "LettaChannels",
+            path: "Sources/LettaChannels"
+        ),
+        .executableTarget(
+            name: "LettaOAuthKeepalive",
+            dependencies: ["AndromedaHostOps"],
+            path: "Sources/LettaOAuthKeepalive"
+        ),
+        .executableTarget(
             name: "AndromedaCLI",
             dependencies: [
+                "AndromedaMCPHub",
                 "AndromedaBrand",
+                "AndromedaHostOps",
                 "AndromedaCore",
                 "AndromedaGateway",
+                .product(name: "MemoryKit", package: "MemoryKit"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "Logging", package: "swift-log"),
             ]
@@ -201,13 +231,15 @@ let package = Package(
                 "AndromedaHostOps",
                 "AndromedaSecrets",
                 "AndromedaServer",
+                "AndromedaHTTP",
                 "AndromedaTools",
+                .product(name: "MemoryKit", package: "MemoryKit"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "Logging", package: "swift-log"),
             ],
             path: "Sources/andromeda-runtime",
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
@@ -217,7 +249,7 @@ let package = Package(
             ],
             path: "Sources/AndromedaHomeCore",
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .executableTarget(
@@ -227,27 +259,49 @@ let package = Package(
             ],
             path: "Sources/AndromedaHome",
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .target(
             name: "AndromedaHUDCore",
             dependencies: [
                 .product(name: "MemoryKit", package: "MemoryKit"),
+                "AndromedaMCPHub",
+                "AndromedaBrand",
             ],
             path: "Sources/AndromedaHUDCore",
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .target(
+            name: "AndromedaAppControl",
+            dependencies: [
+                "AndromedaHUDCore",
+                .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "Logging", package: "swift-log"),
+            ],
+            path: "Sources/AndromedaAppControl",
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
             ]
         ),
         .executableTarget(
             name: "AndromedaHUD",
             dependencies: [
                 "AndromedaHUDCore",
+                "AndromedaAppControl",
             ],
             path: "Sources/AndromedaHUD",
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "AndromedaMCPHubTests",
+            dependencies: ["AndromedaMCPHub"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -262,7 +316,20 @@ let package = Package(
                 "__Snapshots__",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "AndromedaAppControlTests",
+            dependencies: [
+                "AndromedaAppControl",
+                "AndromedaHUDCore",
+                .product(name: "MemoryKit", package: "MemoryKit"),
+                .product(name: "HummingbirdTesting", package: "hummingbird"),
+            ],
+            path: "Tests/AndromedaAppControlTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -277,7 +344,7 @@ let package = Package(
                 "__Snapshots__",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -301,7 +368,7 @@ let package = Package(
                 "AndromedaDomain",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -311,7 +378,7 @@ let package = Package(
                 "AndromedaJournal",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -321,7 +388,7 @@ let package = Package(
                 "AndromedaTools",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -332,7 +399,7 @@ let package = Package(
                 .product(name: "AndromedaPowerKit", package: "AndromedaPowerKit"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -346,7 +413,21 @@ let package = Package(
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "AndromedaServerTests",
+            dependencies: [
+                "AndromedaDomain",
+                "AndromedaHTTP",
+                "AndromedaJournal",
+                "AndromedaMemory",
+                "AndromedaProjections",
+                "AndromedaServer",
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -357,7 +438,7 @@ let package = Package(
                 "AndromedaMemory",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -370,7 +451,7 @@ let package = Package(
             ],
             path: "Tests/AndromedaProjectionTests",
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
@@ -379,16 +460,17 @@ let package = Package(
                 "AndromedaSecrets",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(
             name: "AndromedaBrandTests",
             dependencies: [
                 "AndromedaBrand",
+                "AndromedaDomain",
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6)
+                .swiftLanguageMode(.v6),
             ]
         ),
         .testTarget(

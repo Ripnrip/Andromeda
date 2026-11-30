@@ -54,9 +54,9 @@ export const PILLARS: Pillar[] = [
     short: "Consolidate",
     icon: Server,
     status: "partial",
-    tagline: "One host, not 50 subprocesses",
+    tagline: "One supervised tool surface",
     description:
-      "AndromedaMCP ships today: a Swift-native MCP server exposing ast-grep tools, with registry, scan, and health in place. Process sprawl is bent from 55 down to 37. The shared supervised host — one lifecycle, dedupe across terminals — is not consolidated yet.",
+      "Registry, health monitoring, and subprocess containment bend the tool surface back into view. A single supervised MCP host replacing per-terminal sprawl is the target; shared consolidation is not complete.",
     capabilities: ["mcp.registry", "mcp.scan", "mcp.health"],
   },
   {
@@ -65,10 +65,10 @@ export const PILLARS: Pillar[] = [
     name: "Skills",
     short: "Registry",
     icon: Boxes,
-    status: "partial",
+    status: "spec",
     tagline: "A home for agent skills",
     description:
-      "SkillRegistry observe ships: stable skill.* IDs and an honest-absent scan, so missing skills stay visible. Invocation from one registry surface is still specified, not built.",
+      "One registry surface for skill discovery and invocation is specified, not complete. Downloadable lessons are resources, not proof that agents can invoke skills through this pillar.",
     capabilities: ["skill.list", "skill.invoke"],
   },
   {
@@ -80,7 +80,7 @@ export const PILLARS: Pillar[] = [
     status: "partial",
     tagline: "Capabilities in, providers out",
     description:
-      "Clients ask for capabilities, never provider brands. The live Autocache Anthropic surface injects prompt-cache breakpoints and returns ROI analytics.",
+      "Clients ask for capabilities, never provider brands. The implemented single-provider proxy supports prompt caching and usage analytics; broader routing remains incomplete.",
     capabilities: ["write.too", "route.capability", "usage.metrics"],
   },
   {
@@ -92,7 +92,7 @@ export const PILLARS: Pillar[] = [
     status: "spec",
     tagline: "Keys never touch client env",
     description:
-      "Stable proxy IDs resolve to Keychain-backed secrets server-side. Satellite agents run env-scrubbed; the broker injects credentials at call time.",
+      "The target: stable proxy IDs resolve to Keychain-backed secrets server-side, with credentials injected at call time rather than into client environments. The full broker contract is not declared shipped.",
     capabilities: ["slack_proxy", "github_proxy", "write.too"],
   },
   {
@@ -104,7 +104,7 @@ export const PILLARS: Pillar[] = [
     status: "partial",
     tagline: "Every daemon on the record",
     description:
-      "andromeda fleet install and fleet status ship, with a LettaChannels health probe and fail-closed LaunchAgent installers. HUD roster wiring and typed plist mutation are not done.",
+      "LaunchAgents, plists, and runtime state become first-class entities with a health pulse and telemetry. Observation is partial; full centralization and typed Swift mutation remain incomplete.",
     capabilities: ["fleet.roster", "fleet.health", "fleet.telemetry"],
   },
 ]
@@ -118,35 +118,35 @@ export type CurtainRow = {
 export const CURTAIN: CurtainRow[] = [
   {
     id: "memory.recall",
-    hides: "SwiftData hot store, vault, Ladybug, Qdrant",
+    hides: "Hot-store recall and document fallback; broader indexing remains incomplete",
     neverSees: "Store paths, index brands",
   },
   {
     id: "memory.store",
-    hides: "Append-first seal into the hot store; Dream materializes to the vault later",
+    hides: "Append-first capture; later document materialization is a target",
     neverSees: "Write path internals, materialization schedule",
   },
 
   {
     id: "project.state.*",
-    hides: "Linear + Multica + Slack fanout",
+    hides: "Project-state routing and operator adapters",
     neverSees: "Tracker brand names in menus",
   },
   {
     id: "slack_proxy",
-    hides: "Slack Web API via broker; token from Keychain",
-    neverSees: "SLACK_BOT_TOKEN, raw env",
+    hides: "Specified broker mediation with server-owned credentials",
+    neverSees: "Raw credentials or client environment values",
   },
   {
     id: "github_proxy",
-    hides: "GitHub API via broker",
-    neverSees: "GITHUB_TOKEN, gh auth dumps",
+    hides: "Specified broker mediation with server-owned credentials",
+    neverSees: "Raw credentials or authentication dumps",
   },
   {
     id: "write.too",
     hides:
-      "Specified, not built. Once live: Cerebras under the hood, with Node compatibility, model changes, system-prompt injection so models know the write format, and a health check before any client call that would otherwise fail silently",
-    neverSees: "Cerebras, model names, API keys, raw Node errors",
+      "Specified, not built. The target is capability-routed inference with server-owned provider selection, format validation, health checks and observable failures",
+    neverSees: "Provider or model identities, API keys, raw transport errors",
   },
 ]
 

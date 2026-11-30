@@ -54,11 +54,13 @@ This canon explicitly covers:
 8. `references/previews.md` — state matrix before full builds
 9. `references/testing.md` — unit + snapshot + TestStore
 10. `references/review-canon.md` — generic PR, scope, and merge law
+11. `references/dependency-injection.md` — protocol boundaries, composition root, erasers
 
 ### SwiftUI surface
 1. `references/swiftui-state.md` — property wrappers, `@Observable`
 2. `references/swiftui-views.md` — extraction, performance, lists, sheets
-3. `references/animations.md` — motion, transitions, keyframes
+3. `references/animations.md` — motion, transitions, keyframes, springs, shape morphing (VibeKit/Morphling-proven)
+3b. `references/animated-components.md` — ready-made animated components (typewriter, glitch, swoosh, dots, counter, staged progress) — check BEFORE hand-rolling; VibeKit (`~/Developer/VibeKit`) is the living library
 4. `references/motion-haptics.md` — haptics + Reduce Motion
 5. `references/typography.md` — SF Pro, hierarchy, metrics
 6. `references/accessibility.md` — VoiceOver, Dynamic Type
@@ -88,6 +90,12 @@ This canon explicitly covers:
 - Bridge Combine → `AsyncStream` at client boundary — never in reducers
 - Treat Swift 6 compiler warnings/errors about sendability as design feedback, not noise
 - Static tables in Swift 6 must either hold `Sendable` value types or be isolated appropriately
+- **Mutex/Atomic** (Synchronization, 6+) replace hand-rolled locks; **typed throws** at contract surfaces; `@concurrent` over `Task.detached`; `AsyncStream.makeStream()` — see `references/modern-swift.md`
+
+### CLI tools / subprocess discipline (see `references/cli-and-process.md`)
+- Every `Process` helper gets a **deadline** (SIGTERM→SIGKILL escalation); drain pipes after confirmed exit
+- Shipping SwiftPM binaries: fresh `cp` + `codesign -f -s -` binary AND `@rpath` dylibs (macOS beta signing monitor kills stale signatures); dylib sits next to the binary (`@loader_path`)
+- No Foundation uuid5 — hand-roll RFC-4122 v5 via `Insecure.SHA1` for Python hash interop; `NSString.CompareOptions` regex cannot dot-match newlines → `NSRegularExpression`
 
 ### Enums
 - Prefer enums over stringly-typed status values
@@ -102,6 +110,8 @@ This canon explicitly covers:
 - Never hand-roll JSON serialization — `JSONEncoder`/`JSONDecoder`, `.sortedKeys` for determinism
 - Drain child pipes before awaiting exit; never iterate `.bytes` per-byte for bulk reads
 - If a `try?` probe order is load-bearing, document it and test it
+- Settled snapshot state (reveals, text content alike) derives from the environment — never from a `.task` having fired (Exhibit 7, two scars)
+- Snapshot environments are image + Xcode + fonts — a change to any leg is a record-all, compile-gated, provenance byte-diffed
 
 ### Logging
 - Default to `os.Logger` for app/server logging
@@ -174,13 +184,17 @@ This canon explicitly covers:
 | `concurrency.md` | Swift 6, actors, AsyncStream, Sendable |
 | `enum-design.md` | Enum modeling, exhaustive switches, associated values |
 | `anti-patterns.md` | DO NOT WRITE LIKE THIS — real exhibits with canon fixes |
+| `modern-swift.md` | 6.0→6.2 additions: typed throws, Mutex/Atomic, @concurrent, makeStream |
+| `cli-and-process.md` | Process deadlines, pipe draining, codesign/rpath shipping, uuid5, regex gotchas |
+| `eventkit-productivity.md` | EventKit Reminders/Calendar: watcher pattern, one-shot helpers, fan-out law |
 | `logging.md` | `os.Logger`, structured logs, emoji log conventions |
 | `typography.md` | SF Pro, hierarchy, typography review rules |
 | `combine.md` | Publisher bridges, operators |
 | `tca.md` | Reducers, clients, TestStore |
 | `swiftui-state.md` | Property wrappers, data flow |
 | `swiftui-views.md` | Composition, lists, sheets, performance |
-| `animations.md` | Implicit/explicit, phase, keyframe |
+| `animations.md` | Implicit/explicit, phase, keyframe, springs, shape morphing, HUD theater |
+| `animated-components.md` | VibeKit component inventory: typewriter, glitch, swoosh, dots, counter, staged progress |
 | `motion-haptics.md` | UIImpactFeedback, NSHapticFeedback, motion a11y |
 | `accessibility.md` | VoiceOver, Dynamic Type, announcements |
 | `previews.md` | `#Preview`, `@Previewable`, fixtures |

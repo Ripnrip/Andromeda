@@ -8,7 +8,7 @@ export type MemoryLayer = {
   differentiator?: boolean
 }
 
-// §3 — the eight layers of memory (Anima). Integrity / Awareness / Dreaming are the differentiators.
+// §3 — the eight layers of memory. Status describes the conservative implementation baseline.
 export const MEMORY_LAYERS: MemoryLayer[] = [
   { n: "01", name: "Episodic", intent: "\u201cWe talked Tuesday.\u201d Timed, ordered, compactable capture.", status: "shipped" },
   { n: "02", name: "Semantic", intent: "\u201cChapter 3 has the state machine.\u201d Structure-first recall.", status: "partial" },
@@ -20,75 +20,73 @@ export const MEMORY_LAYERS: MemoryLayer[] = [
   { n: "08", name: "Dreaming", intent: "Night: Review \u2192 Shadow \u2192 Insight \u2192 Integration.", status: "partial", differentiator: true },
 ]
 
-// §4 — one job per store. Hot (SwiftData today) → curated vault → rebuildable indexes.
-// SoT = source of truth — the durable record that wins when caches disagree.
-// Indexes are rebuildable. Index failure never erases the source.
+// §4 — public roles, not backing-store brands. Only the local hot store is implemented as hot storage.
+// Source-of-truth roles describe durability; proposed indexes never become a second authority.
 export type Store = {
   name: string
   style: string
   answers: string
-  isHot?: boolean   // live on-device today
-  isSoT?: boolean  // source of truth
-  isIndex?: boolean // rebuildable; never SoT
+  isHot?: boolean
+  isSoT?: boolean
+  isIndex?: boolean
 }
 
 export const STORES: Store[] = [
   {
-    name: "SwiftData",
-    style: "hot episodic",
-    answers: "On-device, append-first capture. Instant and local before any index catches up.",
+    name: "Local hot store",
+    style: "implemented episodic",
+    answers: "On-device, append-first capture. Local before any proposed index catches up.",
     isHot: true,
     isSoT: true,
   },
   {
-    name: "Realm",
-    style: "live fanout",
-    answers: "Real-time multi-device local spine so peers share one hot truth \u2014 without assuming iCloud. Still one write: memory.store.",
+    name: "Cross-device replication",
+    style: "specified adapter",
+    answers: "A proposed replication boundary, not another implemented hot store. Clients still make one memory.store call.",
   },
   {
-    name: "Obsidian SecondBrain",
-    style: "document vault",
-    answers: "Human-readable markdown \u2014 curated semantic SoT, git-auditable. Hot episodes materialize here; indexes rebuild from here.",
+    name: "Curated document vault",
+    style: "document fallback",
+    answers: "Human-readable Markdown and auditable source documents. Indexes must remain rebuildable from durable inputs.",
     isSoT: true,
   },
   {
-    name: "memory.md",
+    name: "Session context",
     style: "document",
-    answers: "Fast-recall fact files + pointer index for session context. Sometimes plain text in the prompt beats a vector hunt.",
+    answers: "Compact facts and pointers for session context. The client asks for memory, not a backing file format.",
   },
   {
-    name: "claude-mem",
-    style: "capture river",
-    answers: "Auto-ingest of what happened, in order. Feeds Observe \u2014 not a client pick, not a second SoT.",
+    name: "Capture adapter",
+    style: "ordered input",
+    answers: "Ordered capture is an adapter role behind memory.store, never a separate client-selected authority.",
   },
   {
-    name: "qdrant",
-    style: "vector",
-    answers: "Meaning search over knowledge-sync facts. Rebuildable similarity tier \u2014 not SoT, never client-visible.",
+    name: "Similarity index",
+    style: "proposed vector index",
+    answers: "Proposed meaning search over curated inputs. Rebuildable, not a source of truth or a client-selected provider.",
     isIndex: true,
   },
   {
-    name: "graphify",
-    style: "graph",
-    answers: "Analytical graph of entities and relations \u2014 similar \u2260 related. Rebuild from curated inputs.",
+    name: "Relationship index",
+    style: "proposed graph index",
+    answers: "Proposed entity and relation analysis. Similar does not mean related; durable inputs remain authoritative.",
     isIndex: true,
   },
   {
-    name: "LadybugDB",
-    style: "graph + vector",
-    answers: "Hub graph + vector query over the vault. Different job from Qdrant. Rebuildable cache \u2014 sacred split: Ladybug \u2260 Qdrant.",
+    name: "Combined query index",
+    style: "proposed query adapter",
+    answers: "A proposed graph-and-similarity query role. Its implementation and routing belong behind the capability curtain.",
     isIndex: true,
   },
   {
-    name: "PageIndex",
-    style: "reasoning tree",
-    answers: "Structure / TOC navigation over long docs \u2014 this section with provenance, not only fuzzy similarity.",
+    name: "Document structure index",
+    style: "proposed reasoning tree",
+    answers: "Proposed structure and table-of-contents navigation over long documents, with provenance rather than only similarity.",
     isIndex: true,
   },
 ]
 
-// Letta sits above the stores: the conversational librarian.
-// The night (Dream / fleet consolidation) has its own conductor \u2014 not Letta.
+// A public coordination role, not a declaration that a backing service or multi-store fanout is shipped.
 export type Librarian = {
   name: string
   style: string
@@ -98,18 +96,18 @@ export type Librarian = {
 }
 
 export const LIBRARIAN: Librarian = {
-  name: "Letta",
-  style: "conversational",
-  role: "The master librarian",
-  answers: "Ask, refine, follow up \u2014 recall that holds a thread.",
+  name: "Recall coordinator",
+  style: "specified coordination",
+  role: "The recall boundary",
+  answers: "Target: refinement and follow-up behind memory.recall. Broader coordination is not declared implemented.",
   duties: [
-    "Reads across every backing store on your behalf \u2014 one question fans out to all of them.",
-    "Holds the thread across turns: context survives the follow-up, not just the first ask.",
-    "The thread survives. The night belongs to Dream.",
+    "The implemented hot-store recall remains the baseline; broader index coordination is proposed.",
+    "Clients keep one capability surface rather than choosing backing services.",
+    "Cross-turn coordination and materialization must retain provenance and observable readiness.",
   ],
 }
 
-// §5 \u2014 sequence diagrams rendered as animated flows on the site.
+// §5 — product flows. Index materialization is a target, not proof of live multi-store fanout.
 export type SeqParticipant = { id: string; label: string; sub?: string }
 export type SeqStep = {
   from: string
@@ -130,23 +128,23 @@ export const SEQUENCES: SeqDiagram[] = [
   {
     id: "curtain",
     title: "One write. One recall.",
-    subtitle: "The curtain handles everything else.",
+    subtitle: "The curtain owns implementation selection.",
     participants: [
       { id: "client", label: "Client" },
       { id: "curtain", label: "Andromeda", sub: "curtain" },
       { id: "hot", label: "Hot memory" },
-      { id: "dream", label: "Dream", sub: "materialize" },
+      { id: "dream", label: "Projection", sub: "target" },
     ],
     steps: [
-      { from: "client",   to: "curtain", label: "memory.store",                        style: "solid"  },
-      { from: "curtain",  to: "hot",     label: "seal and keep",                        style: "solid"  },
-      { from: "hot",      to: "curtain", label: "id",                                   style: "dashed" },
-      { from: "curtain",  to: "client",  label: "ok",                                   style: "dashed" },
-      { from: "curtain",  to: "dream",   label: "project when ready",                   style: "dashed" },
-      { from: "client",   to: "curtain", label: "memory.recall",                        style: "solid"  },
-      { from: "curtain",  to: "hot",     label: "recent truth",                         style: "solid"  },
-      { from: "curtain",  to: "curtain", label: "route \u00b7 structure \u00b7 graph \u00b7 meaning", style: "solid" },
-      { from: "curtain",  to: "client",  label: "what matters \u00b7 provenance kept",  style: "dashed" },
+      { from: "client", to: "curtain", label: "memory.store", style: "solid" },
+      { from: "curtain", to: "hot", label: "seal and keep", style: "solid" },
+      { from: "hot", to: "curtain", label: "id", style: "dashed" },
+      { from: "curtain", to: "client", label: "ok", style: "dashed" },
+      { from: "curtain", to: "dream", label: "proposed materialization", style: "dashed" },
+      { from: "client", to: "curtain", label: "memory.recall", style: "solid" },
+      { from: "curtain", to: "hot", label: "recent truth", style: "solid" },
+      { from: "curtain", to: "curtain", label: "proposed index coordination", style: "dashed" },
+      { from: "curtain", to: "client", label: "what matters \u00b7 provenance kept", style: "dashed" },
     ],
   },
   {
@@ -154,65 +152,57 @@ export const SEQUENCES: SeqDiagram[] = [
     title: "Indexes may fail.",
     subtitle: "Sources must not vanish.",
     participants: [
-      { id: "hot",   label: "Hot episodic" },
-      { id: "vault", label: "SecondBrain" },
-      { id: "graph", label: "graphify" },
-      { id: "page",  label: "PageIndex" },
-      { id: "vec",   label: "Qdrant", sub: "Ladybug" },
+      { id: "hot", label: "Hot episodic" },
+      { id: "vault", label: "Curated vault" },
+      { id: "graph", label: "Relationships", sub: "proposed" },
+      { id: "page", label: "Document structure", sub: "proposed" },
+      { id: "vec", label: "Similarity", sub: "proposed" },
     ],
     steps: [
-      { from: "hot",   to: "vault", label: "materialize curated note", style: "solid" },
-      { from: "vault", to: "graph", label: "relations",                style: "solid" },
-      { from: "vault", to: "page",  label: "structure",               style: "solid" },
-      { from: "vault", to: "vec",   label: "meaning indexes",         style: "solid" },
+      { from: "hot", to: "vault", label: "target materialization", style: "dashed" },
+      { from: "vault", to: "graph", label: "relations", style: "dashed" },
+      { from: "vault", to: "page", label: "structure", style: "dashed" },
+      { from: "vault", to: "vec", label: "meaning indexes", style: "dashed" },
     ],
-    note: "indexes may fail \u00b7 sources must not vanish",
+    note: "Target flow: indexes are rebuildable; sources remain authoritative.",
   },
 ]
 
-// §10 \u2014 honest status. No greenwashing.
+// §10 — conservative product status. Operator telemetry, providers and topology stay private.
 export const STATUS_BOARD: { status: Status; heading: string; items: string[] }[] = [
   {
     status: "shipped",
     heading: "Shipped",
     items: [
-      "memory.recall / memory.store \u2014 SwiftData hot store + vault fallback",
-      "memory.journal / session_dump",
+      "memory.recall / memory.store \u2014 implemented hot-store surface and document fallback",
+      "memory.journal / memory.session_dump",
       "project.state.* CRUD",
-      "/checkpoint \u2192 /knowledge-sync \u2192 /close ritual",
-      "The multibrain nightly conductor",
-      "Autocache Anthropic LLM-proxy surface",
-      "The capability curtain + MemoryKit",
-      "AndromedaMCP \u2014 Swift-native MCP server for ast-grep tools",
-      "Curtain standard adopted across capability surfaces",
-      "AndromedaUI compiles standalone as its own module",
-      "infer.write retired from client menus — memory.recall and memory.store are the advertised verbs",
-      "SkillRegistry observe — skill.* IDs and an honest-absent scan",
-      "andromeda fleet install / fleet status + LettaChannels health probe",
-      "Atomic installers and fail-closed LaunchAgent hardening",
+      "Structured checkpoint and session export primitives",
+      "Single-provider LLM proxy surface",
+      "Stable capability identifiers",
     ],
   },
   {
     status: "partial",
     heading: "Partial",
     items: [
-      "MCP sprawl bent 55 \u2192 37 (shared dedupe host not shipped)",
-      "HUD journal + visibility on a promotion branch",
-      "Letta / Ladybug / Qdrant live on the Studio hub only",
+      "MCP lifecycle primitives; shared deduplication is not shipped",
+      "HUD journal and visibility integration",
+      "Cross-store memory integration remains incomplete",
     ],
   },
   {
     status: "spec",
     heading: "Specified, not built",
     items: [
-      "Secrets broker runtime (slack_proxy / github_proxy)",
-      "write.too \u2014 Cerebras-backed write capability (infer.write is only a deprecated alias into memory.store)",
+      "Full secrets broker contract (slack_proxy / github_proxy)",
+      "write.too \u2014 LLM write capability (infer.write is only a deprecated memory.store alias)",
       "MCP consolidate \u2014 one shared host",
-      "SkillRegistry invoke — one registry surface agents call",
+      "SkillRegistry product surface",
       "Full multi-provider LLM router",
-      "Fleet HUD roster wiring and typed plist mutation",
-      "CloudKit end-to-end replication",
-      "Photographic (CLIP) layer \u00b7 Swift dream runtime",
+      "Full lifecycle centralization and typed mutation",
+      "Cross-device memory replication",
+      "Image-based memory and synthesis runtime",
     ],
   },
 ]
