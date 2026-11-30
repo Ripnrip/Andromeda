@@ -1,7 +1,7 @@
 import Link from "next/link"
 import { SiteNav } from "./site-nav"
 import { SiteFooter } from "./site-footer"
-import { LESSONS } from "@/lib/lessons"
+import { LESSONS, LESSON_RESOURCE_RELEASE } from "@/lib/lessons"
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
@@ -16,6 +16,7 @@ export function LessonsShell({ children, active }: { children: React.ReactNode; 
       <div className="mx-auto grid max-w-6xl gap-8 px-6 py-8 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10 lg:py-12">
         <aside className="min-w-0 lg:sticky lg:top-44 lg:max-h-[calc(100dvh-12rem)] lg:overflow-y-auto lg:self-start xl:top-24 xl:max-h-[calc(100dvh-8rem)]">
           <p className="font-mono text-[10px] uppercase tracking-[0.28em] text-primary">Lessons</p>
+          <p className="mt-2 font-mono text-[10px] text-muted-foreground">Updated <time dateTime={LESSON_RESOURCE_RELEASE.date}>{LESSON_RESOURCE_RELEASE.date}</time></p>
           <nav className="mt-3" aria-label="Lesson resources">
             <div className="flex flex-wrap gap-1 lg:flex-col">
               <Link href="/lessons" aria-current={!active ? "page" : undefined} className={`inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm ${!active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground"} ${FOCUS}`}>

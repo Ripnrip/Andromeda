@@ -1,184 +1,167 @@
 ---
 name: swift-skill
-description: Andromeda Swift canon — Swift 6 concurrency, strict review discipline, truthful product surfaces, snapshot/gallery rules, SwiftUI/TCA/SPM/Hummingbird craft, and repo-specific merge hygiene. Use for serious Swift/iOS/macOS review and implementation.
+description: Andromeda Swift project overlay — apply truthful product surfaces, capability hiding, Swift-first implementation, focused proof, snapshot/gallery discipline, and repo-specific merge hygiene alongside swift-canon. Use for serious Swift/iOS/macOS review and implementation in Andromeda.
 ---
 
-# Andromeda Swift Canon
+# Andromeda Swift Project Overlay
 
-**Swift 6 implementation + review canon** for iOS 17+, macOS 14+, watchOS 10+, and the Andromeda repo specifically.
+Updated: 2026-11-30
 
-Use this when the ask is not just “write Swift,” but “write and review Swift without lying, scope-creeping, or breaking Swift 6 rules.”
+Apply this **Andromeda-specific implementation and review overlay** alongside the reusable [Swift canon](../swift-canon/SKILL.md). Preserve the existing iOS 17+, macOS 14+, watchOS 10+ baseline where applicable; newer compiler/SDK APIs require their own availability checks. This date records a documentation revision, not freshly compiled examples or live capability validation.
 
-**Pairing rule**
+Use this when the ask is not just “write Swift,” but “write and review Swift without lying, scope-creeping, or breaking repository rules.”
+
+## Pairing rule
 
 ```text
-Domain/product truth (what Andromeda means) → domain skill / repo docs
-Swift craft + review law (how to build and review it) → ../swift-canon/
-Andromeda-specific rules + this repo's merge hygiene → this skill
+Domain/product truth (what Andromeda means) → current implementation + repo/domain docs
+Swift craft + general review law (how to build it) → ../swift-canon/
+Andromeda-specific truth, capability and merge law → this skill
 ```
 
-This skill is the Andromeda **projection** of the world canon: `swift-canon`
-(this repo, `.claude/skills/swift-canon/`) is the reusable base carrying
-Swift 6 craft, concurrency law, and the DO-NOT-WRITE anti-patterns
-(`../swift-canon/references/anti-patterns.md`). Everything below layers
-Andromeda rules on top; where the two overlap, the stricter rule wins.
+Read [upstream best practices](../swift-canon/references/best-practices.md) before implementation/review and [modern Swift](../swift-canon/references/modern-swift.md) for dated release context. Do not copy a second general canon here. Apply stricter repository policy where applicable, but never interpret an older overlay shortcut as overriding compiler facts or platform availability.
 
-This canon explicitly covers:
+This overlay covers:
 
-- Swift 6 strict concurrency / `Sendable` / actor isolation / static-state pitfalls
-- compile-first PR slicing and package-boundary discipline
-- truth-in-UI / truth-in-product-surface review
-- snapshot-testing discipline and PR gallery proof rules
-- Andromeda repo rules: Swift-first, no bash implementation surface, visible and honest status
-- merge hygiene: no unresolved substantive comments, no greenwash, no blob PRs
+- Swift 6 isolation/sendability at Andromeda package and capability boundaries
+- compile-first PR slicing and package integrity
+- truth-in-UI and truthful product status
+- snapshot-testing, preview and PR gallery proof discipline
+- Swift-first implementation, visible background ownership and privacy
+- merge hygiene: required CI, substantive feedback, milestone proofs, no greenwash
 
 ## Defaults
 
 | Area | Standard |
 |------|----------|
-| Language | Swift 6, strict concurrency |
-| UI | SwiftUI first; AppKit/UIKit bridges when needed |
-| Architecture | TCA 1.15+ for complex state; `@Observable` for clients |
-| Async | `async`/`await` + `AsyncStream`; Combine at legacy boundaries |
-| Testing | swift-testing + SnapshotTesting + TestStore |
-| Server | Hummingbird 2.x |
-| Observability | OpenTelemetry Swift + os.Logger |
+| Language | Swift 6 language mode for migrated modules; compiler, SDK and isolation opt-ins tracked separately |
+| UI | SwiftUI first; AppKit/UIKit bridges where needed; repository design tokens |
+| Architecture | Project-pinned supported TCA 1.x for complex state; `@Observable` UI-owned stores, Sendable value clients |
+| Async | `async`/`await` and documented `AsyncSequence` lifetimes; Combine at real publisher boundaries |
+| Testing | Swift Testing, SnapshotTesting and TestStore where relevant to the diff |
+| Server | Existing supported Hummingbird 2.x; generated contracts remain generated |
+| Observability | Typed privacy-safe events; OSLog on Apple and existing portable logging/telemetry adapters |
+
+These defaults do not authorize dependency, toolchain or deployment-minimum changes.
 
 ## Andromeda-specific non-negotiables
 
-1. **Truth beats demo gloss.** Never represent spec, stub, or placeholder state as shipped reality.
-2. **Capability names beat provider names.** Do not leak provider brands, raw model names, or secret-bearing implementation details into client-facing UI where the repo doctrine says they stay behind the curtain.
-3. **Compile-first before product-expansion.** Fix green-ness and package integrity before broadening into design-system, UI, or product-surface work.
-4. **No bash implementation surface.** If the repo can solve it in Swift, solve it in Swift.
-5. **No merge with unresolved substantive review comments.** Reply, fix, resolve, then merge.
+1. **Truth beats demo gloss.** Never represent spec, stub, placeholder, partial or unverified state as shipped reality.
+2. **Capability names beat provider names.** Clients and satellite agents see stable capability IDs, not providers, raw model names, tracker brands, credentials or backend selection details. Keep resolution and secret injection behind approved typed boundaries.
+3. **Compile-first before product expansion.** Repair the affected compile/package contract before broadening into unrelated design or product work. Docs-only changes need docs proof, not ceremonial builds.
+4. **No maintained shell implementation.** Operational behavior belongs in Swift modules, typed CLIs/installers or explicitly approved external boundaries; shell snippets are documentation only. Do not add invisible jobs or watchdogs.
+5. **Public product surface only.** Follow [public-repository rules](../../../docs/PUBLIC-REPO-RULES.md): no real home/host/channel/workspace identifiers, fleet/operator locations, private topology or personal signatures in public source/proof.
+6. **No merge with unresolved substantive feedback.** Required CI green + no unresolved substantive findings in review bodies or threads + required milestone proofs. COMMENTED reviews count; zero threads alone is not clearance.
 
 ## Workflow
 
 ### New feature
-1. `references/functional-swift.md` — pure core, effect shell
-2. `references/concurrency.md` — Sendable, actors, streams
-3. `../swift-canon/references/anti-patterns.md` — DO NOT WRITE LIKE THIS exhibits; read before writing protocol/JSON/process code
-4. `references/tca.md` OR `references/swiftui-state.md` — pick architecture
-5. `references/swiftui-views.md` — compose views
-6. `references/previews.md` — state matrix before full builds
-7. `references/testing.md` — unit + snapshot + TestStore
-8. `references/andromeda-review-canon.md` — scope, truth, gallery, merge law
+
+1. Read [upstream anti-patterns](../swift-canon/references/anti-patterns.md) before protocol/JSON/process code; preserve historical exhibit numbers.
+2. Read [functional Swift](references/functional-swift.md) and [concurrency](references/concurrency.md) for pure core, typed boundaries and ownership.
+3. Read [upstream dependency injection](../swift-canon/references/dependency-injection.md) for initializer seams and visible composition roots.
+4. Pick [TCA](references/tca.md) or [SwiftUI state](references/swiftui-state.md) according to actual complexity and supported packages.
+5. Compose [views](references/swiftui-views.md), then define [preview fixtures](references/previews.md) and [focused tests](references/testing.md).
+6. Apply [Andromeda review law](references/andromeda-review-canon.md) and answer the [canonical 15 questions](../swift-review-gate/SKILL.md) in the existing PR template; do not maintain a divergent questionnaire here.
 
 ### SwiftUI surface
-1. `references/swiftui-state.md` — property wrappers, `@Observable`
-2. `references/swiftui-views.md` — extraction, performance, lists, sheets
-3. `references/animations.md` — motion, transitions, keyframes
-4. `references/motion-haptics.md` — haptics + Reduce Motion
-5. `references/accessibility.md` — VoiceOver, Dynamic Type
-6. `references/liquid-glass.md` — iOS 26+ (when requested)
+
+Read [state](references/swiftui-state.md), [views](references/swiftui-views.md), [animations](references/animations.md), [motion/haptics](references/motion-haptics.md), [accessibility](references/accessibility.md) and [upstream typography](../swift-canon/references/typography.md). Read [DESIGN.md](../../../DESIGN.md) before UI work; use semantic tokens, never raw color literals. Check [upstream components](../swift-canon/references/animated-components.md) before hand-rolling, without assuming a private library is installed. Use [custom Liquid Glass](references/liquid-glass.md) only for scoped requested design work.
 
 ### Platform extension
-1. `references/platform-extensions.md` — App Intents, TipKit, WidgetKit, watch
-2. `references/macos-patterns.md` — MenuBarExtra, floating windows, NSStatusItem
+
+Read [platform extensions](references/platform-extensions.md) and [macOS patterns](references/macos-patterns.md). The product owns the shipped surface list; an example does not prove an intent/widget/panel exists.
 
 ### Server / telemetry
-1. `references/hummingbird.md`
-2. `references/opentelemetry.md`
-3. `references/combine.md` — only for legacy publisher bridges
+
+Read [Hummingbird](references/hummingbird.md), [telemetry](references/opentelemetry.md), [upstream generated-code law](../swift-canon/references/openapi-server.md) and [SPM](references/spm.md). Use [Combine](references/combine.md) only at real publisher adapters.
 
 ## Quick rules
 
-### State
-- `@State` private; `@Binding` only when child **mutates** parent
-- iOS 17+: `@Observable` + `@State` for owned; `@Bindable` for injected bindings
-- Never pass values into `@State` / `@StateObject` initializers from outside
+### State and concurrency
 
-### Concurrency
-- `@MainActor` for UI mutation
-- `Sendable` across task boundaries
-- `withTaskGroup` for parallel independent I/O
-- Bridge Combine → `AsyncStream` at client boundary — never in reducers
-- Treat Swift 6 compiler warnings/errors about sendability as design feedback, not noise
-- Static tables in Swift 6 must either hold `Sendable` value types or be isolated appropriately
+- Keep `@State` private. One-time initializer seeds are valid for owned state, not synchronization with changing parent values. Use plain references for observable reads and `@Bindable` only when writable bindings are needed.
+- Isolate UI mutation to `@MainActor`; Observation is not synchronization. Transfer Sendable snapshots, not live persistence objects, across isolation boundaries.
+- Swift 6 language mode already includes complete checking. Record compiler/language mode/default isolation/upcoming features separately; do not redundantly enable `StrictConcurrency` as an upcoming feature in Swift 6.
+- Bound task-group fan-out; own unstructured task handles, cancellation and outcomes. Awaited Swift 6.2+ `@concurrent` async helpers are not detached-task aliases.
+- Define buffering, overflow, completion and termination for streams. Bridge publishers at clients, never directly in reducer state.
+- Static tables need Sendable payloads or appropriate isolation. Read [upstream subprocess law](../swift-canon/references/cli-and-process.md) for concurrent pipe drains, deadlines and bounded teardown.
 
-### Product truth / surface honesty
-- Do not show provider model brands when the product contract says clients see capability aliases
-- Do not invent storage layers, secret brokers, doctor success states, or "live" skills if those are not real
-- Demo/sample rows must be clearly demo/sample, or neutral/spec-only placeholders
-- If a surface is speculative, mark it `spec` / `planned` / `unwired` rather than implying reality
+### Product truth / capability curtain
 
-### PR scope discipline
-- Gate / compile / packaging fixes stay narrow
-- Product-truth cleanups, design refinements, and broader UX changes belong in follow-up PRs when they exceed the gate
-- Never smuggle a design-system rollout into a compile-fix PR
+- Do not invent stores, brokers, doctor success states or “live” skills. Show `planned`, `partial`, `unwired`, `unverified` or `demo` when that is the evidence.
+- Keep the six pillars in view: Memory, MCP host, Skills, LLM proxy, Secrets broker and Fleet runtime. Verify implementation/proofs, not merely an aspirational charter or old status table.
+- `infer.write` is a deprecated episodic-store alias, not LLM inference; do not advertise it as generation or put it on new client menus.
+- Call the stable capability before plumbing multiple backends. If the boundary is unavailable, report the gap rather than silently routing around it or claiming a broker shipped.
+- Missing visibility defaults private; credential/cloak content is internal. Sanitize before mirrors/export; never expose raw environment keys or secret values.
+- Context7 documentation is non-prescriptive; no core implementation/dependency is implied. Any future adapter requires its own scoped design and proof.
 
-### Snapshot / proof discipline
-- Snapshot/UI PRs must include a **gallery in the PR body**, not just a comment
-- Use repo-backed image paths or committed gallery assets — never private artifact URLs
-- Be explicit whether images are **recorded snapshot baselines** or **package-surface proofs for review**
-- If a PR has no visual/UI changes, do not run snapshot suites by default just because snapshots exist
+### PR scope and proof
 
-### Review hygiene
-- Answer every substantive review thread point-by-point
-- Resolve threads only after the code or scope disposition actually addresses them
-- Never merge while substantive unresolved comments remain, even if GitHub only shows “commented”
+- Compile/package/gate fixes stay narrow; no smuggled design-system rollout or public contract rewrite.
+- Enumerate affected contracts, run the smallest relevant check once, expand only for an observed failure/flake/uncovered contract, and record results and limits.
+- Behavioral changes need rendered sequence/flow proof; changed UI needs a **gallery in the PR body**. Label recorded regression baselines separately from actual review renders.
+- Use sanitized repo-backed committed assets and revision-pinned links; no private artifact URLs. Verify the gallery renders before claiming it does.
+- No default snapshot run for nonvisual/docs changes. When recording is relevant, use the verifying environment, inspect non-void images and fresh execution provenance; unchanged bytes alone prove neither success nor failure.
+- Derive settled content synchronously from an app-owned fixture/presentation input, not from hoping `.task` starts. Read public system Reduce Motion; do not write its get-only environment value or promote historical SPI.
 
-### SwiftUI performance
-- Extract subviews; keep `body` pure
-- `.animation(_:value:)` with value parameter
-- Stable `ForEach` identity — never `.indices` for dynamic data
-- Prefer transforms over layout animation
+### Observability and review
 
-### TCA
-- `@Reducer` + `@ObservableState`
-- Clients: `Sendable` struct + `liveValue` / `testValue`
-- Effects: `.run` with capture lists; `.cancellable(id:)` for streams
+- Use privacy-safe typed decision events with consistent glyphs through one event surface, bridged to OSLog and required external observability. Glyphs supplement metadata, not replace it. See [upstream logging](../swift-canon/references/logging.md).
+- Background work needs visible state, owner, controls and bounded lifecycle; logs alone are not visibility. Do not leak provider/configuration internals through the journal.
+- Answer substantive feedback point-by-point; resolve only when code or an agreed scope disposition addresses it. Inspect review bodies and follow-ups as well as unresolved threads.
+- The 15 questions are review policy, not proof of installed hooks or complete CI enforcement. Preserve the canonical blocker membership Q1/Q2/Q6/Q8/Q9/Q14.
+
+### SwiftUI / TCA
+
+- Extract subviews, keep `body` pure and IDs stable; ordinary value construction is normal, expensive services in rendering are not.
+- Scope `.animation(_:value:)`; prefer transforms when suitable. Gate every effect on actual availability, motion preference and lifecycle.
+- Use supported `@Reducer`/`@ObservableState` APIs and Sendable value clients with explicit test dependencies. Equatable actions need equatable domain failures, not `any Error`.
+- Own `.run` effects/streams with typed cancellation IDs; no escaped sends or live persistence captures.
 
 ## Review checklist
 
-- [ ] No anti-pattern exhibit shapes (`../swift-canon/references/anti-patterns.md`) — dynamic JSON enums, `try?` at trust boundaries, `@unchecked Sendable` without stated invariant, semaphore-around-Process, per-byte bulk reads
-
-- [ ] Strict concurrency — no data races
-- [ ] `Sendable` / actor isolation / static data all satisfy Swift 6 rules
-- [ ] Business logic out of `body` and out of views
-- [ ] `#Preview` per major visual state
-- [ ] Accessibility: `Button` not `onTapGesture`; labels on custom controls
-- [ ] Reduce Motion fallbacks for motion
-- [ ] No deprecated APIs (`references/latest-apis.md`)
-- [ ] Tests: pure functions + TestStore + snapshots where UI matters
-- [ ] UI/product copy does not over-claim shipped reality
-- [ ] Client-facing surfaces do not leak provider brands or secret-bearing internals
-- [ ] PR scope matches the stated gate / issue boundary
-- [ ] Snapshot/UI PR body contains real gallery proof when visuals changed
-- [ ] No merge with substantive unresolved comments
+- [ ] Upstream anti-patterns checked; historical scar dates/exhibits preserved
+- [ ] Compiler, language mode, SDK/floor, isolation and sendability stated honestly
+- [ ] Typed capability boundaries, pure logic and visible dependency composition
+- [ ] Product status matches implementation; no provider/secret/private-location leaks
+- [ ] Repository design tokens, native controls and accessibility respected
+- [ ] Changed UI states have previews and applicable actual render/gallery proof
+- [ ] Reduce Motion fallback and cancellable motion lifetime; still content is synchronous
+- [ ] Tests match affected contracts; baselines/provenance are distinct from review renders
+- [ ] Privacy-safe typed telemetry and visible background ownership
+- [ ] Generated output untouched by hand; no collateral dependency/minimum changes
+- [ ] PR scope stays within the stated gate; all 15 canonical questions answered or justified N/A
+- [ ] Required CI, substantive-feedback audit and milestone proofs before merge; no unrun-check claim
 
 ## References
 
+Retain these local project-application references; each points to the upstream owner of general craft.
+
 | Doc | Topic |
 |-----|-------|
-| `functional-swift.md` | Pure transforms, composition, Result |
-| `../swift-canon/references/anti-patterns.md` | DO NOT WRITE LIKE THIS — verbatim bad-code exhibits with approved replacements |
-| `concurrency.md` | Swift 6, actors, AsyncStream, Sendable |
-| `combine.md` | Publisher bridges, operators |
-| `tca.md` | Reducers, clients, TestStore |
-| `swiftui-state.md` | Property wrappers, data flow |
-| `swiftui-views.md` | Composition, lists, sheets, performance |
-| `animations.md` | Implicit/explicit, phase, keyframe |
-| `motion-haptics.md` | UIImpactFeedback, NSHapticFeedback, motion a11y |
-| `accessibility.md` | VoiceOver, Dynamic Type, announcements |
-| `previews.md` | `#Preview`, `@Previewable`, fixtures |
-| `testing.md` | swift-testing, snapshots, TestStore |
-| `platform-extensions.md` | App Intents, TipKit, WidgetKit, ActivityKit |
-| `macos-patterns.md` | MenuBarExtra, NSWindow, NSStatusItem |
-| `hummingbird.md` | Router, middleware, testing |
-| `opentelemetry.md` | Bootstrap, spans, metrics, exporters |
-| `liquid-glass.md` | iOS 26 glassEffect |
-| `latest-apis.md` | Deprecation migration table |
-| `spm.md` | Package layout, dependencies |
-| `anima-delegation.md` | When to switch to anima-swift |
-| `andromeda-review-canon.md` | Andromeda-specific truth, scope, gallery, and merge rules |
+| [functional-swift.md](references/functional-swift.md) | Pure transforms, composition, Result and wire contracts |
+| [upstream anti-patterns](../swift-canon/references/anti-patterns.md) | Historical bad-code exhibits and approved replacements |
+| [concurrency.md](references/concurrency.md) | Isolation, actors, streams, Sendable |
+| [combine.md](references/combine.md) | Publisher ownership and bridges |
+| [tca.md](references/tca.md) | Reducers, value clients, TestStore |
+| [swiftui-state.md](references/swiftui-state.md) | Ownership and data flow |
+| [swiftui-views.md](references/swiftui-views.md) | Composition, lists, sheets, performance |
+| [animations.md](references/animations.md) | Implicit/explicit, phase, keyframe, completion |
+| [motion-haptics.md](references/motion-haptics.md) | Platform feedback and motion accessibility |
+| [accessibility.md](references/accessibility.md) | VoiceOver, text size and announcements |
+| [previews.md](references/previews.md) | Preview matrices and deterministic fixtures |
+| [testing.md](references/testing.md) | Focused behavioral/snapshot proof |
+| [platform-extensions.md](references/platform-extensions.md) | Intents, TipKit, widgets and activities |
+| [macos-patterns.md](references/macos-patterns.md) | Menu-bar, window and status-item lifetimes |
+| [hummingbird.md](references/hummingbird.md) | Server edges, middleware and tests |
+| [opentelemetry.md](references/opentelemetry.md) | Privacy, context and exporter lifecycle |
+| [liquid-glass.md](references/liquid-glass.md) | Availability-scoped custom glass |
+| [latest-apis.md](references/latest-apis.md) | Qualified migration guidance |
+| [spm.md](references/spm.md) | Package boundaries and build settings |
+| [anima-delegation.md](references/anima-delegation.md) | Conditional domain context, not a second craft canon |
+| [andromeda-review-canon.md](references/andromeda-review-canon.md) | Truth, scope, public boundary, gallery and merge rules |
 
 ## Pairing with repo/domain context
 
-```
-Domain/product (what)     → repo docs / domain skill
-Craft + review law (how)  → ../swift-canon/ (world canon)
-Andromeda rules + merge hygiene → this skill
-```
-
-Example: a MemoryKit or control-plane PR may need repo docs for product truth; `swift-canon` carries the Swift 6, snapshot, and review law; this skill adds Andromeda's truth-in-surface and merge discipline on top.
+Use the [charter](../../../ANDROMEDA-CHARTER.md) and [control-plane contract](../../../docs/ANDROMEDA-CONTROL-PLANE.md) for product context, checking their claims against current implementation and dated proof. Do not copy private operational detail into this public projection. A MemoryKit/control-plane PR pairs that domain evidence with upstream Swift craft and this overlay's truth, capability and merge law.

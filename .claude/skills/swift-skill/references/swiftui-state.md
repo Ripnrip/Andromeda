@@ -1,36 +1,42 @@
 # SwiftUI State Management
 
+Updated: 2026-11-30
+
+Read [upstream state management](../../swift-canon/references/swiftui-state.md) for data-flow detail. Keep Andromeda UI ownership explicit and product/client effects behind typed boundaries.
+
 ## Property wrapper guide
 
 | Wrapper | Use |
 |---------|-----|
-| `@State` | Private internal view state |
-| `@Binding` | Child **mutates** parent |
-| `@State` + `@Observable` class | iOS 17+ owned model |
-| `@Bindable` | Injected observable needing bindings |
-| `let` | Read-only from parent |
+| `@State` | Private view-owned state, lifetime follows identity |
+| `@Binding` | Child needs a writable connection to another owner's value |
+| `@State` + `@Observable` class | Owned model at iOS 17+/macOS 14+/watchOS 10+ |
+| `@Bindable` | Observable reference needing writable bindings, not ownership |
+| `let` | Parent value/reference for read-only rendering |
+| `@Environment(Model.self)` | Shared observable supplied by an ancestor |
+| `@StateObject` / `@ObservedObject` | Owned/borrowed legacy ObservableObject where appropriate |
 
 ## Rules
 
-- `@State` must be `private`
-- Never ` @State var x = parentValue` — only initial literals or defaults
-- Nested `ObservableObject` doesn't propagate — pass nested object directly
-- `@Observable` handles nesting
+- Keep `@State` private. A one-time initializer seed is allowed for genuinely owned state; it does not resynchronize changing parent input. Use values/bindings instead of hidden mirroring.
+- Nested ObservableObject changes need direct observation or deliberate forwarding. Observation tracks reads; nested mutable objects must themselves be observable. Neither system supplies arbitrary thread safety.
+- Isolate UI-owned mutation, normally to MainActor. Inject required environment models in production, previews and tests.
 
 ## Store (TCA)
 
 ```swift
+// Existing Perception-compatible sketch; match the project's TCA/floor.
 struct MyView: View {
     let store: StoreOf<FeatureReducer>
     var body: some View {
-        WithPerceptionTracking {
-            // read store.state
-        }
+        WithPerceptionTracking { /* read/render store state */ }
     }
 }
 ```
 
-## Observable client
+Do not add a tracking wrapper to every native Observation view by habit. See [TCA](tca.md).
+
+## Observable UI store
 
 ```swift
 @MainActor
@@ -38,22 +44,23 @@ struct MyView: View {
 final class AppClient {
     private(set) var items: [Item] = []
 }
-```
 
-```swift
-struct ListView: View {
-    @Bindable var client: AppClient
+struct ItemsView: View {
+    let client: AppClient
+    var body: some View {
+        List(client.items) { item in Text(item.title) }
+    }
 }
 ```
 
-## Sheets
+`Item` is an Identifiable domain fixture in this sketch. An owning parent retains the model in private State. Use Bindable only for writable controls; it cannot make `private(set)` properties externally writable. Keep effect-facing clients as Sendable value contracts.
 
-Prefer `.sheet(item:)` over `.sheet(isPresented:)` for model-driven presentation.
+## Sheets and changes
 
-## onChange
+Prefer `.sheet(item:)` for model-owned presentation; a boolean remains suitable when there is no item. Keep identity stable and use the presentation dismiss environment.
 
 ```swift
-.onChange(of: value) { _, new in … }  // two-parameter form (iOS 17+)
+.onChange(of: value) { oldValue, newValue in /* transition */ }
 ```
 
-See `latest-apis.md` for deprecated variants.
+Zero/two-parameter onChange forms require iOS 17/macOS 14. Preserve compatible older forms below the floor; see [API migrations](latest-apis.md). Render honest loading/empty/error/unverified states rather than invented success. See [review law](andromeda-review-canon.md).

@@ -1,5 +1,9 @@
 # Motion & Haptics
 
+Updated: 2026-11-30
+
+Read [upstream motion/haptics](../../swift-canon/references/motion-haptics.md) for platform details. Product status/interaction mappings belong to [domain context](anima-delegation.md), not a second generic canon.
+
 ## iOS haptics
 
 ```swift
@@ -7,8 +11,8 @@
 enum Haptic {
     case light, medium, success, warning, error
 
-    func play() {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
+    func play(enabled: Bool = true) {
+        guard enabled else { return }
         switch self {
         case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .medium: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -20,7 +24,7 @@ enum Haptic {
 }
 ```
 
-**Fire on transitions** — not on loops or polls.
+Fire on meaningful transitions, not loops/polls. Respect explicit tactile preference and hardware support. Reduce Motion is a visual preference, not haptics-disable. Feedback supplements visible/spoken results. Consider supported SwiftUI sensoryFeedback for UI-owned triggers; check each feedback kind's platform behavior.
 
 ## macOS
 
@@ -29,28 +33,33 @@ NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .d
 // .generic, .levelChange, .alignment
 ```
 
-Trackpad-capable Macs only — visual feedback primary.
+Supported trackpad hardware only; visual feedback remains primary.
 
 ## Reduce Motion
 
-| Setting | Behavior |
-|---------|----------|
-| `accessibilityReduceMotion` | disable shake/bounce/loop |
-| `@AppStorage("reduceMotion")` | app-level override |
+```swift
+@Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+@AppStorage("reduceMotion") private var appReduceMotion = false
+private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
+```
 
-Static fallback: color, label, icon — never motion-only information.
+An app may reduce motion further, not override system reduction. Provide fully informative static labels/icons/content. Cancel or pause active loops when policy/visibility changes.
+
+The public system environment value is get-only. Do not write it through `.environment` or use underscored SPI. For deterministic stills, use an app-owned writable/immutable presentation input that affects rendering synchronously; this is a proposed seam, not a claim that a repository adapter shipped. See [previews](previews.md) and [testing](testing.md).
 
 ## SF Symbols
 
 ```swift
-Image(systemName: "arrow.triangle.2.circlepath")
-    .symbolEffect(.rotate, isActive: isLoading)
+if #available(iOS 18, macOS 15, watchOS 11, tvOS 18, visionOS 2, *) {
+    Image(systemName: "arrow.triangle.2.circlepath")
+        .symbolEffect(.rotate, isActive: isLoading && !reduceMotion)
+} else {
+    Image(systemName: "arrow.triangle.2.circlepath")
+}
 ```
+
+Verify each effect independently of the base modifier. Show accessible textual status too; stop indefinite effects when hidden/inactive. “Success” feedback must follow a real operation result.
 
 ## Sound
 
-Off by default. `@AppStorage` gate. Never auto-play alerts.
-
-## Domain mapping
-
-Status → haptic/motion **tables** live in domain skills (e.g. anima-swift `fabric-status.md`). This doc is **how** to implement.
+Optional effects are off by default behind an explicit preference. Required notifications follow platform authorization/user settings, never an app bypass.

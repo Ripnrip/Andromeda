@@ -129,8 +129,10 @@ function GateBody() {
   return (
     <div className="space-y-10">
       <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-        Merge blockers are Q1, Q2, Q6, Q8, Q9, Q14. Pre-commit questions can become ast-grep/CI.
-        Review questions need judgment — unchecked means an explicit rationale or N/A, not silence.
+        Answer all 15 questions with evidence or a specific N/A. Merge blockers are Q1, Q2, Q6,
+        Q8, Q9, Q14; the other nine require explicit judgment. This is review policy, not a claim
+        that the shipped pre-commit hook enforces the entire gate. Required CI, substantive
+        comments and milestone proofs must be cleared before merge.
       </p>
       {groups.map((group) => (
         <section key={group}>
@@ -207,8 +209,9 @@ function TemplateBody() {
     <div className="max-w-2xl space-y-4 text-sm leading-relaxed text-muted-foreground">
       <p>
         The repository template requires a Mermaid sequence/flow diagram for behavioral changes,
-        visual evidence for UI changes, and explicit answers to the six merge-blocker questions
-        (Q1, Q2, Q6, Q8, Q9, Q14). Keep every section; use N/A with a reason when it does not apply.
+        visual evidence for UI changes, and explicit answers to all 15 questions: six merge blockers
+        (Q1, Q2, Q6, Q8, Q9, Q14) and nine judgment questions. Keep every section; use N/A with a
+        specific reason when it does not apply.
         A checked box is not a substitute for the proof it asks for.
       </p>
       <p>Required sections, in order: What changed / Why / Sequence & flow / Visual evidence / Test plan / Review gate / Secrets & data posture / Blast radius & rollback / Self-evaluation.</p>

@@ -5,6 +5,15 @@ import Foundation
 enum LessonSkill: String, CaseIterable {
   case canon = "swift-canon"
   case reviewGate = "swift-review-gate"
+  case projectOverlay = "swift-skill"
+
+  /// Only existing API-served skills need deployment-local archive copies.
+  var isAPIServed: Bool {
+    switch self {
+    case .canon, .reviewGate: true
+    case .projectOverlay: false
+    }
+  }
 }
 
 /// A validated ZIP member, kept in deterministic name order before encoding.
@@ -153,7 +162,8 @@ func build(root: URL) throws {
   try FileManager.default.createDirectory(at: deployment, withIntermediateDirectories: true)
   for skill in LessonSkill.allCases {
     let archive = try zip(members(root: root, skill: skill))
-    for directory in [pack, deployment] {
+    let directories = skill.isAPIServed ? [pack, deployment] : [pack]
+    for directory in directories {
       try archive.write(
         to: directory.appendingPathComponent("\(skill.rawValue).zip"), options: .atomic)
     }
@@ -175,6 +185,27 @@ func build(root: URL) throws {
       contentsOf: root.appendingPathComponent(
         ".claude/skills/swift-canon/references/anti-patterns.md")))
   try antiPatterns.write(to: pack.appendingPathComponent("anti-patterns.md"), options: .atomic)
+
+  let bestPractices = try publicProjection(
+    Data(contentsOf: root.appendingPathComponent(
+      ".claude/skills/swift-canon/references/best-practices.md")))
+  try bestPractices.write(to: pack.appendingPathComponent("best-practices.md"), options: .atomic)
+
+  var complete: [ArchiveMember] = []
+  for skill in LessonSkill.allCases {
+    complete.append(contentsOf: try members(root: root, skill: skill))
+  }
+  complete.append(ArchiveMember(name: ".github/PULL_REQUEST_TEMPLATE.md", bytes: template))
+  for name in ["README.md", "best-practices.md", "app-control.md", "swift-ui-design-resource.md", "sequence-diagram.mmd"] {
+    complete.append(ArchiveMember(
+      name: name, bytes: try publicProjection(Data(contentsOf: pack.appendingPathComponent(name)))))
+  }
+  complete.append(ArchiveMember(
+    name: "RESOURCE-RELEASE.md",
+    bytes: Data("# Swift engineering resources\n\nUpdated: 2026-11-30\n\nThis is a documentation release, not a runtime-readiness or toolchain-upgrade claim. Historical evidence dates remain unchanged.\n".utf8)))
+  let kit = try zip(complete)
+  try kit.write(to: pack.appendingPathComponent("swift-engineering-kit-2026-11-30.zip"), options: .atomic)
+  print("Built complete Swift engineering kit (\(complete.count) members; \(kit.count) bytes).")
 }
 
 do {

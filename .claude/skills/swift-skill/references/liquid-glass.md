@@ -1,40 +1,42 @@
-# Liquid Glass (iOS 26+)
+# Liquid Glass (iOS 26+ examples)
 
-**Only when user requests iOS 26 styling.**
+Updated: 2026-11-30
+
+Read [upstream Liquid Glass](../../swift-canon/references/liquid-glass.md). Keep custom styling to scoped requested design work, not a blanket restyle or deployment-floor bump. Standard components may adopt system treatment with the applicable SDK/OS; prefer native controls and the [repository design contract](../../../../DESIGN.md).
 
 ## Basic
 
 ```swift
+// iOS-specific sketch; other platforms need their own symbol guards.
 if #available(iOS 26, *) {
-    content
-        .padding()
+    content.padding()
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
 } else {
-    content
-        .padding()
+    content.padding()
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
 }
 ```
 
-## Grouped
+Interactive styling does not create control semantics. Use it only for real interaction; fallback preserves hierarchy, not identical pixels. Prefer controls/navigation over glass backgrounds on every content row.
+
+## Grouped and buttons
 
 ```swift
-GlassEffectContainer(spacing: 24) {
-    HStack { … }
+if #available(iOS 26, *) {
+    GlassEffectContainer(spacing: 24) {
+        HStack { /* related glass controls */ }
+    }
+}
+
+if #available(iOS 26, *) {
+    Button("Confirm", action: confirm).buttonStyle(.glassProminent)
+} else {
+    Button("Confirm", action: confirm).buttonStyle(.borderedProminent)
 }
 ```
 
-## Buttons
+Guard containers/styles/IDs as well as the first glassEffect call. For macOS or another target, inspect the exact symbol; an iOS guard is not universal. Container spacing controls effect blending, not HStack layout alone.
 
-```swift
-Button("Confirm") { }
-    .buttonStyle(.glassProminent)
-```
+## Rules and proof
 
-## Rules
-
-- `.glassEffect()` **after** layout/appearance modifiers
-- `.interactive()` only on tappable elements
-- `glassEffectID` + `@Namespace` for morph transitions
-- `#available(iOS 26, *)` with material fallback
-- Consistent shapes/tints across related elements
+Apply glass after layout/appearance modifiers; use container/namespace/IDs only for deliberate transitions. Keep shapes and semantic token tints consistent, no raw color literals. Inspect contrast, transparency, Reduce Motion, varied backgrounds and supported appearance states. UI changes need actual affected renders and temporal proof if motion changed; baselines remain verifying-environment artifacts and separate evidence. A docs-only refresh triggers no broad snapshots. See [testing](testing.md) and [review law](andromeda-review-canon.md).
