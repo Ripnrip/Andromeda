@@ -35,7 +35,17 @@ struct LaunchEntityRegistryTests {
         ]
 
         #expect(labels == expected)
-        #expect(registry.all().count == 16) // 9 multibrain + 6 HAB-42 habitat/Multica + Mini tunnel
+        #expect(registry.all().count == 17) // 9 multibrain + habitat/Multica + Mini tunnel + oauth keepalive
+        #expect(registry.entity(slug: "svc.letta.oauth-keepalive")?.label == "com.andromeda.letta-oauth-keepalive")
+        #expect(registry.entity(slug: "svc.letta.oauth-keepalive")?.schedule == .keepAlive)
+    }
+
+    @Test("📜 Catalog seeds resolve the ops template directory from the home directory")
+    func testCatalogSeedsOpsDirectoryDefaultsToHome() {
+        let retro = LaunchEntityRegistry.catalogSeeds().first { $0.label == "com.multibrain.retro" }
+        let expected = NSHomeDirectory() + "/Developer/multibrain/ops/com.multibrain.retro.plist"
+
+        #expect(retro?.plistPath == expected)
     }
 
     @Test("👻 HAB-42 habitat ghosts are seeded (Multica + agent-habitat lane)")
