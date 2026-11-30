@@ -1,24 +1,26 @@
 # Animations
 
+Updated: 2026-11-30
+
+Read [upstream animations](../../swift-canon/references/animations.md) and [component patterns](../../swift-canon/references/animated-components.md) for the complete reusable inventory. Historical provenance stays upstream; this overlay does not claim components are installed or freshly validated.
+
 ## Core rules
 
-- `.animation(_:value:)` — **always** pass `value:`
-- `withAnimation` for event-driven changes (taps, gestures)
-- Prefer **transforms** (`scale`, `offset`, `rotation`) over `frame` animation
-- Transitions paired with animation **outside** conditional structure
-- Later `.animation` in tree wins over earlier (implicit override)
+- Scope `.animation(_:value:)` to the intended value/subtree.
+- Use `withAnimation` for event-driven changes; prefer transforms over layout animation when suitable.
+- Pair transitions with animation outside conditional content. Transactions are scoped through the hierarchy, not a universal “last animation wins” rule.
+- Respect system/app Reduce Motion and scene lifetime; cancel delayed/repeating tasks on teardown or replacement. Never swallow cancellation and then mutate stale state.
 
 ## Implicit vs explicit
 
 ```swift
-withAnimation(.spring(duration: 0.35)) {
+// Sketch: reduceMotion combines system and app policy.
+withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) {
     isExpanded.toggle()
 }
-```
 
-```swift
 .scaleEffect(scale)
-.animation(.easeInOut(duration: 0.55), value: scale)
+.animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: scale)
 ```
 
 ## Transitions
@@ -30,15 +32,15 @@ withAnimation(.spring(duration: 0.35)) {
 ))
 ```
 
-## Phase & keyframe (iOS 17+)
+Provide a reduced-motion fallback; persistent IDs do not guarantee continuity across a changed container branch.
+
+## Phase & keyframe (iOS 17+/macOS 14+ examples)
 
 ```swift
 .phaseAnimator([false, true], trigger: isActive) { content, phase in
     content.scaleEffect(phase ? 1.1 : 1.0)
-} animation: { _ in .easeInOut(duration: 0.5) }
-```
+} animation: { _ in reduceMotion ? nil : .easeInOut(duration: 0.5) }
 
-```swift
 .keyframeAnimator(initialValue: Values(), trigger: mood) { content, values in
     content.scaleEffect(values.scale)
 } keyframes: { _ in
@@ -49,24 +51,16 @@ withAnimation(.spring(duration: 0.35)) {
 }
 ```
 
-## Animatable
+`Values` and triggers are illustrative. Gate the keyframe branch with a static fallback and check each platform's availability. Custom Animatable/Shape needs explicit continuous `animatableData`; integer topology changes can still jump.
 
-Custom `Animatable` requires explicit `animatableData`.
+## Completion
 
-## Completion (iOS 17+)
+Use `withAnimation(_:completionCriteria:_:completion:)` or `Transaction.addAnimationCompletion` on supported platforms, not `.transaction(value:)` as a completion callback. Completion may occur immediately if no animation is created; it proves no backend operation completed.
 
-Use `.transaction(value:)` for animation completion reexecution.
+## Performance and feedback
 
-## Performance
+`.rotate` symbol effects require iOS 18/macOS 15, not the older base modifier floor. Use [motion/haptics](motion-haptics.md) for guarded fallback. Keep drawing pure; pause timing sources while hidden/inactive/reduced-motion, and measure claims about cost.
 
-- No per-frame layout animation
-- `symbolEffect(.rotate, isActive:)` for spinners (iOS 17+ / macOS 14+)
+## Andromeda truth and proof
 
-## Reduce Motion
-
-```swift
-@Environment(\.accessibilityReduceMotion) private var reduceMotion
-// nil animation or static fallback when true
-```
-
-See `motion-haptics.md`.
+Stages advance from actual operation results, never animation delays. Label simulated progress as demo. Render fully settled content synchronously from an app-owned presentation input; do not depend on `.task` starting or write system environment SPI. Changed motion needs scoped temporal proof plus a reduced-motion specimen; stills do not prove timing/cancellation. Label actual review renders separately from recorded baselines. See [previews](previews.md), [testing](testing.md) and [review law](andromeda-review-canon.md). Docs-only edits do not need broad snapshots.

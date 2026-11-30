@@ -1,7 +1,9 @@
 # Swift & Apple Platform UI Design Resource
 
+Updated: 2026-11-30
+
 > Unified craft standard for Claude Design when designing, prototyping, or implementing native macOS, iOS, iPadOS, and visionOS interfaces.
-> Integrates **Drivable UI**, **Hot Reload (Inject)**, **Xcode Previews**, **SF Symbols & Typography**, **Fleet Swift Canon**, and the **15-Question Review Gate**.
+> Integrates **Drivable UI**, **Hot Reload (Inject)**, **Xcode Previews**, **SF Symbols & Typography**, **Swift Canon**, and the **15-Question Review Gate**.
 
 ---
 
@@ -9,7 +11,7 @@
 
 When Claude Design works in native Apple platforms (Swift & SwiftUI), the design process must maintain high visual taste while strictly adhering to production Apple engineering discipline.
 
-- **Fidelity to Platform**: Look and feel like a first-class Apple citizen. Deployment baseline matches the fleet manifests: **macOS 14 / iOS 17** — newer APIs are availability-gated (`if #available`), never a deployment-target bump.
+- **Fidelity to Platform**: Look and feel like a first-class Apple citizen. Retain the supported baseline **macOS 14 / iOS 17** — newer APIs are availability-gated (`if #available`), not a collateral deployment-target bump.
 - **Zero AI Slop**: No generic centered heroes on monitor surfaces, no unearned blur/glassmorphism, no artificial card grids.
 - **Instrumentable & Drivable**: Designed from the start so autonomous agents, tests, and CI can inspect and drive the interface exactly like a human click.
 - **Instant Iteration Loop**: Live preview matrices with Xcode Previews, hot reload via Inject in Debug, snapshot testing for pixel parity.

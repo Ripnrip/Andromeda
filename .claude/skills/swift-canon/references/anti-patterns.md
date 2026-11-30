@@ -1,9 +1,15 @@
 # Anti-Patterns — DO NOT WRITE LIKE THIS
 
+Updated: 2026-11-30
+
 Real exhibits from real reviews — code that shipped or nearly shipped. Each
 shows the offending code as authored, why it fails Swift 6 / modern craft
 review, and the approved replacement shape. When a review comment or skill
 rule points here, the exhibits are normative.
+
+The update date records this document refresh, not a new reproduction of
+every historical finding. Apply replacement shapes to their stated contracts
+and toolchains; historical measurements are not universal API guarantees.
 
 ---
 
@@ -58,11 +64,11 @@ let path = args["path"]?.stringValue
 
 ### Why this fails review
 
-1. **`@unchecked Sendable` as a band-aid.** An enum of `Sendable` payloads is
-   implicitly `Sendable` — the compiler proves it for free. Writing
-   `@unchecked` discards that proof and asserts one nobody verified, and the
+1. **`@unchecked Sendable` as a band-aid.** An enum of `Sendable` payloads can
+   declare checked `Sendable`; implicit conformance depends on visibility and
+   other language rules. Writing `@unchecked` discards compiler checking, and the
    annotation clones itself by copy-paste. `@unchecked` is for wrapping
-   legacy reference state behind a stated invariant, never for value types.
+   otherwise unprovable state behind a stated invariant, not avoiding payload fixes.
 2. **`try?` chains destroy error evidence.** Every decode failure collapses
    to `nil`; a malformed message is indistinguishable from a missing field.
    `DecodingError` carries the coding path — the exact thing a caller needs —
@@ -72,11 +78,12 @@ let path = args["path"]?.stringValue
    then string-slices the brackets off. Worse, on encoder failure it
    `return raw` — **unescaped text emitted into a JSON document**, i.e.
    silent corruption. `JSONEncoder` owns escaping, number formatting, and
-   (with `.sortedKeys`) deterministic ordering.
+   (with `.sortedKeys`) lexicographic key ordering when the contract requires it;
+   sorted output alone is not a complete canonicalization scheme (Exhibit 13).
 4. **The schema already exists — encode it.** A server that defines every
    method, tool, and argument is a closed protocol; per-method `Codable`
-   structs make illegal messages unrepresentable instead of
-   representable-but-wrong. A dynamic JSON type is a seam of last resort
+   structs expose schema mistakes to typed decoding and validation instead of
+   scattered dictionary lookups. A dynamic JSON type is a seam of last resort
    for genuinely open-world payloads, not a default.
 5. **Stringly-typed access spreads.** `objectValue?["name"]?.stringValue ?? ""`
    at each call site is an untyped contract. Typos type-check. Renames miss
@@ -123,9 +130,12 @@ struct CodeSearchArguments: Decodable {
 
 Responses are concrete `Encodable` payloads in generic envelopes. Escaping,
 formatting, and key order belong to `JSONEncoder` (`.sortedKeys` for
-deterministic output). Decode failures surface as typed errors carrying the
-coding path — reply `-32602 Invalid params` with the real reason, never a
-silent `nil`.
+required lexicographic ordering). Use a specified canonical writer only for
+an actual exact-byte/signing contract. Required null members need explicit
+null encoding and presence assertions (Exhibit 5). Decode failures surface
+as typed errors carrying the coding path; classify invalid parameters as
+`-32602 Invalid params`, but sanitize external diagnostics to avoid leaking
+sensitive values or implementation details. Do not collapse failures to `nil`.
 
 Rules this exhibit generalizes to:
 
@@ -213,11 +223,12 @@ drain must be concurrent with execution, not sequenced after it.
 
 ```swift
 for try await byte in handle.bytes {
-    data.append(byte)   // 1.4 MB ≈ 1.4M suspension points
+    data.append(byte)   // per-byte iteration overhead; not necessarily a suspension per byte
 }
 ```
 
-Each byte is an async hop. Measured in review: a 3,000-match (~1.4 MB)
+Per-byte async iteration can add substantial overhead even with buffered reads;
+it does not guarantee a suspension for every byte. Measured in review: a 3,000-match (~1.4 MB)
 search response blew a 120 s timeout; the same payload drains in under a
 second with chunked or blocking reads. Big-O hides a scheduler constant
 here, and the constant wins.
@@ -247,7 +258,11 @@ parsing, not bulk transfer.
 
 One optional key with special wire semantics (`id` must encode as `null`,
 never be omitted — JSON-RPC 2.0 requires it present on error responses) does
-not justify taking over the whole type's encoding.
+not automatically require taking over the whole type's encoding. When the
+request ID cannot be determined, a response needs explicit null; a valid
+notification gets no response. A custom keyed encoder is valid when its
+field coverage is tested; this exhibit prefers a reusable property-local
+rule where that keeps the model simpler.
 
 ### ❌ DO NOT WRITE LIKE THIS
 
@@ -314,7 +329,10 @@ struct RPCErrorResponse: Encodable, Sendable {
 
 The rule is visible at the declaration site, the mechanism is tested once in
 the wrapper, and new fields encode themselves. Same technique generalizes to
-other key-presence semantics (always-empty-array, explicit booleans).
+other key-presence semantics (always-empty-array, explicit booleans). This
+wrapper is encoding-only: do not assume synthesized decoding preserves an
+absent-versus-null distinction. Test key presence and null structurally;
+byte equality is needed only when exact bytes are a separate contract.
 
 ---
 
@@ -322,7 +340,7 @@ other key-presence semantics (always-empty-array, explicit booleans).
 
 **Shape**: deriving a label or ID inside an enum with runtime string math.
 
-Real offender (AndromedaUI `PillarStates.swift`, flagged by BofA 2026-08-17):
+Real offender (AndromedaUI `PillarStates.swift`, flagged in review 2026-08-17):
 
 ```swift
 public enum MemoryState: String, PillarState {
@@ -361,12 +379,14 @@ public var label: String {
 ```
 
 Exhaustive, compiler-checked, and renaming a case forces a label decision at
-the switch. Call sites use `MemoryState.recalled.rawValue` — the enum
-declaration is the single source of truth for the contract string.
+the switch. Call sites use `MemoryState.recalled.label` for this mapped
+contract label, not `.rawValue` (which here is only `"recalled"`). Use
+`.rawValue` only when that raw value is itself the intended wire contract.
 
-CI enforcement: `canon/ast-grep/enum-raw-value-concat.yml` and
+Rule sources: `canon/ast-grep/enum-raw-value-concat.yml` and
 `canon/ast-grep/bare-capability-literal.yml` (warning severity until the
-existing sites are cleaned via HAB-316/317, then error).
+existing sites are cleaned, then intended error severity). Verify the actual
+workflow invocation and severity before claiming CI enforces either rule.
 
 ## Exhibit 7 — A `.task`-gated "settled" state (reduce-motion stills that render void)
 
@@ -447,6 +467,11 @@ macos-15 CI toolchain — "compiles locally" proves nothing.
 **The replacement shape — return Void, hand the value through an
 `@unchecked Sendable` box (same thread end-to-end):**
 
+This historical adapter is valid only with a documented invariant: synchronous
+execution on the main thread, no escaping box, no suspension, and no concurrent
+access. `assumeIsolated` checks an existing actor context; it does not hop to it.
+Prefer an actor-isolated API where the surrounding capture contract permits it.
+
 ```swift
 private final class ImageBox: @unchecked Sendable { var image: NSImage? }
 // inside the pullback:
@@ -461,12 +486,14 @@ A CI record step with `continue-on-error: true` (needed because record mode
 fails tests on purpose) also swallows COMPILE failures. When compilation
 dies, the artifact upload globs pick up the previously committed baselines
 and upload them unchanged — indistinguishable from fresh output. Landed
-once as "runner-recorded baselines" that were byte-identical studio bytes.
+once as "runner-recorded baselines" that were byte-identical locally generated bytes.
 
 **The gates:** (1) strict `swift build --build-tests` step before the
-tolerant record step; (2) never claim artifact provenance without a
-byte-diff (`shasum` artifact vs committed — identical bytes = the run
-produced nothing).
+tolerant record step; (2) record into a clean output location and require
+successful compilation, actual generated output, and run/artifact provenance;
+(3) compare hashes and inspect the images. Byte-identical output can be a
+valid fresh deterministic render; equality alone proves neither freshness nor
+failure. A byte diff is a comparison, not a provenance certificate.
 
 ## How to use this file in review
 
@@ -484,8 +511,8 @@ at 10,000 matches. Exhibit 4: the over-correction that followed — an async
 rewrite that was itself caught by a 3,000-match regression test. Exhibit 5:
 the same server's error-response encoder (PR #48) — hand-rolled keyed
 encoding replaced by an `@EncodeNull` property wrapper proposed in review.
-Exhibit 6: AndromedaUI enum labels via `rawValue` concatenation — flagged by
-BofA in review (Aug 2026), swept repo-wide in issue #57, enforcement rules
+Exhibit 6: AndromedaUI enum labels via `rawValue` concatenation — flagged in
+review (Aug 2026), swept repo-wide in issue #57, rule sources
 in `canon/ast-grep/`. Exhibits 7–10: the Andromeda orchestrator
 console landing (PR #61, Aug 2026) — the void-gallery incident chain: a
 green-against-void snapshot suite, offscreen lazy materialization, an
@@ -539,7 +566,8 @@ public extension SampleData {
     static let deterministicRequests: [GatewayRequest] = [ /* fixed rows */ ]
 }
 
-// Host: still frame via the SPI key (macOS 26+) + runloop pump for .task reveals:
+// Historical capture host: toolchain-specific SPI, not a public API guarantee.
+// Prefer an injected still-state contract and synchronous settled content (Exhibit 7).
 let themed = view
     .environment(\._accessibilityReduceMotion, true)   // get-only public key on macOS 26 SDK
     .environment(\.colorScheme, dark ? .dark : .light)
@@ -554,16 +582,18 @@ window.contentViewController = nil
 
 Canon rule: a snapshot suite must force **every** nondeterminism source —
 data RNG, ambient loops, entrance timing, appearance — to a still, complete
-frame with pinned content before capture. Verify by running the suite twice
-back-to-back and diffing, before ever pushing a `[record-snapshots]` tip.
-Proven in `Ripnrip/Andromeda` PR #61 (34/34 ×2 byte-stable).
+frame with pinned content before capture. Run the relevant focused proof once;
+add a bounded repeat only to investigate an observed nondeterminism or an
+uncovered cross-process stability contract. Never run snapshots for pure docs.
+Historical proof: Andromeda PR #61 (34/34 ×2 byte-stable); not rerun by this refresh.
+
 ## Exhibit 11 — The Go-shaped actor: porting another language's structure instead of its meaning
 
 **Shape**: a rewrite that carries the old language's imperative flow into Swift — policy
 inline in the actor, concrete dependencies with no seam, strings where enums belong.
 
-Real offender (multica `server-swift` Phase 0 first draft, flagged in review 2026-08-26,
-fixed same session in HAB-374):
+Real offender (a Swift server rewrite's Phase 0 first draft, flagged in review
+2026-08-26 and fixed in the same session):
 
 ```swift
 public actor PoolOfSouls {
@@ -593,32 +623,41 @@ public actor PoolOfSouls {
 actor keeps custody only. Testing went from "needs a database" to 9/9 pure-table tests
 in 0.001s.
 
-**Provenance**: multica Go→Hummingbird rewrite (HAB-374), 2026-08-26. Originally
-appended to the `~/.agents` sync copy as Exhibit 8 — **clobbered by the PR #63 canon
+**Provenance**: a Go→Hummingbird rewrite, 2026-08-26. Originally
+appended to a synchronized skill copy as Exhibit 8 — **clobbered by the PR #63 canon
 sync**, restored here as Exhibit 11. Meta-lesson now law: canon edits land in the
 git-tracked source (this file), never the synced copy.
 
-## Exhibit 13 — Trusting JSONEncoder for stable wire bytes (macOS 26 randomizes key order)
+## Exhibit 13 — Assuming default JSONEncoder output is canonical wire bytes
 
 **Symptom**: a Codable rewrite of a JSON literal "passes tests" — sometimes. The
 byte-equality test flakes per-process: same code, same input, different bytes.
 
 **What happened** (Andromeda PR #75, 2026-09-10): replacing raw-string JSON-RPC error
 frames with `Codable` types looked green on first probe. Running the suite across
-processes showed the probe had passed 2/8 times by luck: on Swift 6.2/macOS 26,
-`JSONEncoder` **randomizes object key order per-process** (a custom `encode(to:)`
-does not pin it — the randomization happens below user code) and escapes `/` as `\/`.
-Any consumer that compares bytes, signs payloads, or pins a format silently breaks.
+processes showed the probe had passed 2/8 times by luck in the observed Swift
+6.2/macOS 26 environment. Default key order was not pinned; a custom
+`encode(to:)` did not make that order contractual. Slash escaping also differed
+from the legacy literal. This is historical evidence about an unspecified
+default, not a claim that configured sorted encoding cannot be stable.
 
 **Rules**:
-1. Codable is for decode/round-trip. **Stable wire bytes need a canonical writer** —
-   fixed member order, explicit escaping policy, string-escaping delegated to
-   JSONEncoder per-fragment.
-2. Wire-format rewrites carry a **byte-equality regression oracle**: the legacy
-   literal kept verbatim in a test, asserted equal to the typed encoder's output,
-   across multiple runs.
-3. A test that passes once means nothing for output stability — run format-sensitive
-   suites ≥5× before claiming green.
+1. **Typed DTOs and Codable are the default for production JSON and valid fixtures.**
+   Assert required member presence and explicit null structurally. JSON object
+   member order is not a semantic equality requirement.
+2. When deterministic key order is required, `JSONEncoder.outputFormatting =
+   .sortedKeys` is an available lexicographic-order contract. Pin other needed
+   formatting options explicitly. Sorting alone is not RFC 8785 canonicalization:
+   canonical signing needs the specified string, number, whitespace, and sorting
+   rules. Use a bounded, tested canonical writer only for that actual contract,
+   not as a general replacement for Codable or an ad-hoc escaping helper.
+3. Exact-wire compatibility carries an **independent byte-equality oracle**:
+   preserve the legacy literal or specified bytes verbatim in the test. Valid
+   typed fixtures, deliberately malformed raw inputs (including duplicate keys),
+   and independent byte oracles serve different purposes; do not outlaw the latter two.
+4. Run the relevant focused proof once and report its scope. Add a bounded
+   cross-process check only for an affected stability contract or observed flake;
+   no universal repeated-suite requirement and no claim that unrelated CI passed.
 
 ## Exhibit 14 — xcodegen owns the file: hand edits to generated artifacts don't survive regen
 
@@ -626,9 +665,9 @@ Any consumer that compares bytes, signs payloads, or pins a format silently brea
 review time, though you definitely wrote them. The app works in the simulator and is
 silently dead on device.
 
-**What happened** (multibrain PR #27, 2026-09-10, Codex review catch): the widget's
+**What happened** (widget project PR #27, 2026-09-10, automated review catch): the widget's
 app-group entitlement was hand-written into `Entitlements/*.entitlements`; the next
-`bootstrap-xcode.sh` run executed `xcodegen generate`, which **regenerates declared
+project-generation step executed `xcodegen generate`, which **regenerates declared
 entitlements files when project.yml declares them without a `properties:` block** —
 wiping the content to empty dicts before the commit. On device, `containerURL(forSecurityApplicationGroupIdentifier:)`
 returns nil, snapshot saves no-op, the widget shows empty forever. The simulator
@@ -639,5 +678,7 @@ can't catch this class: no vault exists there, so the empty state is legitimatel
    (`entitlements.properties.…`), never by hand — regen then *writes* the content.
 2. After any `xcodegen generate`, diff generated artifacts before committing; an
    emptied file you just filled is this exhibit.
-3. Simulator green ≠ device green for entitlement/capability classes — device build
-   is the only real verification of app-group/keychain/push surfaces.
+3. Simulator green ≠ device green for entitlement/capability classes. Validate
+   generated entitlements and the device-target build; actual app-group/keychain/push
+   behavior still needs authorized execution on the relevant device and receipts.
+   A successful build alone does not prove those runtime capabilities.

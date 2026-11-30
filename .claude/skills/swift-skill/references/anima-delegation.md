@@ -1,28 +1,29 @@
-# anima-swift Delegation
+# Anima Domain Delegation
 
-This is the **master** Swift skill. Switch to **anima-swift** for ANDROMEDIA domain.
+Updated: 2026-11-30
 
-## Load anima-swift when
+This is an **Andromeda project overlay**, not the master general Swift skill. Use [upstream Swift canon](../../swift-canon/SKILL.md) for craft, the current implementation/repo docs for product meaning, and [this overlay](../SKILL.md) for truth, capability and merge law.
 
-- `MemoryReducer`, MemoryKit clients
-- `FabricStatus`, `health.json`, Daily Brief paths
-- `MultiBrainClient`, `AnimaLog` phrases
-- AnimaBridge **routes** (not Hummingbird framework)
-- CommandCenter + Pet **product spec**
-- Which intents/widgets/tips Anima ships
-- `FabricSnapshot` / App Group schema
+## Load domain context when
 
-Path: `skills/anima-swift/SKILL.md`
+- Reviewing MemoryReducer/MemoryKit clients and persistence semantics
+- Defining FabricStatus/health and brief vocabulary
+- Mapping domain events, telemetry and capability responses
+- Changing domain bridge routes rather than Hummingbird framework glue
+- Reviewing command-center/companion product specifications
+- Determining which intents/widgets/tips/activities actually ship
+- Changing FabricSnapshot/App Group schema or package graph
 
-## Load swift-skill when
+## Conditional anima-swift use
 
-- Everything else in this skill's reference index
+The historical delegation named `anima-swift`. No sibling `anima-swift` directory is present in this worktree at the refresh inspection, so do not follow an invented local path or claim it is installed. If an authorized current domain skill is supplied by the session, read it as optional context and verify its product claims. Otherwise use the [charter](../../../../ANDROMEDA-CHARTER.md), [control-plane contract](../../../../docs/ANDROMEDA-CONTROL-PLANE.md) and affected implementation/proofs. Do not install or scaffold a substitute merely to satisfy a link.
 
 ## Pairing
 
-```
-1. anima-swift  → what to build (domain)
-2. swift-skill  → how to write it (craft)
+```text
+1. Current domain implementation/docs → what exists and what to build
+2. swift-canon → how to implement/review Swift
+3. swift-skill → Andromeda truth, public boundary and merge discipline
 ```
 
-Never duplicate anima-swift content here. Never put generic Swift tutorials in anima-swift.
+Do not duplicate domain schemas/state lists here or generic tutorials in a domain skill. Stale aspirational docs do not establish shipped storage, broker/MCP consolidation, fleet mutations or replication. Keep stable client capabilities distinct from provider/secret plumbing, and private operational locations out of public source/proof.

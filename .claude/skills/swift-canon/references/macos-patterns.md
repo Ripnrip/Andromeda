@@ -1,5 +1,7 @@
 # macOS Patterns
 
+Updated: 2026-11-30
+
 ## MenuBarExtra
 
 ```swift
@@ -9,10 +11,12 @@ struct App: App {
         MenuBarExtra("App", systemImage: "star") {
             MenuContent()
         }
-        .menuBarExtraStyle(.window)  // larger popover
+        .menuBarExtraStyle(.window)  // window-style menu-bar presentation
     }
 }
 ```
+
+Prefer native menu-bar scenes when they fit the feature. Keep permission, service, and background-work ownership outside the transient menu content; opening a menu must not create duplicate observers or jobs.
 
 ## Floating window
 
@@ -24,14 +28,14 @@ Window("Panel", id: "panel") {
 .windowStyle(.plain)
 ```
 
-`NSWindow.Level.floating` via `WindowGroup` + host configuration when borderless drag needed.
+On macOS 15+, the scene modifier `.windowLevel(.floating)` provides a native window-level setting. For a macOS 14 deployment floor, use an appropriate AppKit host configuration rather than an unguarded newer modifier. Plain styling alone does not establish floating level, draggable chrome, or cross-Space behavior.
 
-### Always-on-top companion HUD (NSPanel) [ML — proven in Morphling]
+### Companion HUD (NSPanel) [ML — historical Morphling pattern]
 
-For floating overlays that ride above ALL windows/spaces (companion HUDs,
-pets, status orbs) — plain `Window` style is not enough; use an `NSPanel`:
+For a deliberately chosen utility overlay, a retained `NSPanel` can host SwiftUI:
 
 ```swift
+// Configure and retain from a MainActor-owned window coordinator.
 let panel = NSPanel(
     contentRect: .init(x: 0, y: 0, width: 340, height: 420),
     styleMask: [.borderless, .nonactivatingPanel],
@@ -42,28 +46,26 @@ panel.level = .floating
 panel.collectionBehavior = [.canJoinAllSpaces, .stationary]
 panel.isOpaque = false
 panel.backgroundColor = .clear
-panel.setContentView(NSHostingView(rootView: CompanionView()))
+panel.contentView = NSHostingView(rootView: CompanionView())
 panel.orderFrontRegardless()
 ```
 
-Key properties: `.nonactivatingPanel` (clicks don't steal app focus),
-`.canJoinAllSpaces + .stationary` (visible on every Space, doesn't move on
-mission-control), clear + non-opaque for shaped/transparent SwiftUI content.
-The hosted SwiftUI view can then morph shape/size freely (see
-`animations.md` → Shape morphing) — the panel just needs a frame big enough
-to contain the largest form.
+These flags configure utility behavior, not a guarantee of appearing above every system/full-screen window. Validate Spaces, Mission Control, full-screen behavior, activation, dismissal, and keyboard accessibility on the supported OS. A nonactivating panel changes activation policy; interactive content still needs intentional focus/key-window behavior and an accessible way to dismiss it.
+
+Retain the panel and hosted root for their intended lifetime, observe visibility/scene state, and stop loops/work when hidden or closed. Size the panel for its largest intended form, adapting to display bounds rather than assuming one screen. See `animations.md` for the illustrative shape-morphing pattern.
 
 ## NSStatusItem (custom)
 
-When `MenuBarExtra` insufficient (custom drawn icon, badge):
+When `MenuBarExtra` is insufficient for a custom-drawn icon or badge:
 
 ```swift
+// Retain item and hosting view in a MainActor-owned coordinator.
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 let hosting = NSHostingView(rootView: StatusLabel())
 item.button?.addSubview(hosting)
 ```
 
-Prefer `MenuBarExtra` first — see anima `ui-surfaces.md` for product choice.
+This is only a hosting sketch: constrain the hosted view to the button, provide an accessible label/action, and remove the status item on explicit teardown. Prefer `MenuBarExtra` first; the domain owns the product-surface choice (for example anima `ui-surfaces.md`).
 
 ## Keyboard
 
@@ -72,14 +74,21 @@ Prefer `MenuBarExtra` first — see anima `ui-surfaces.md` for product choice.
 .onKeyPress(.space) { handle(); return .handled }
 ```
 
+Focusability alone is not complete keyboard support. Use standard controls, commands, and shortcuts where possible; test focus order and Escape/dismissal for custom panels.
+
 ## File watching
 
-`DispatchSourceFileSystemObject` on directory/file — hop to `@MainActor` in handler.
+`DispatchSourceFileSystemObject` is an event boundary, not a UI actor. Own the descriptor/source, map callbacks to typed events, hop explicitly to the consumer's actor, coalesce bursts, and close/cancel on teardown. Do not introduce an invisible watcher merely to keep a view current.
 
 ## Drag
 
-Draggable chrome: `WindowDragGesture` or AppKit `mouseDownCanMoveWindow` on hosting view.
+`WindowDragGesture` requires macOS 15+. Below that floor, use an AppKit drag boundary such as `mouseDownCanMoveWindow` where appropriate, and ensure custom chrome does not interfere with controls or accessibility.
 
 ## Reduce Motion
 
-`NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`
+Prefer SwiftUI's `accessibilityReduceMotion` environment value for SwiftUI content. AppKit boundaries may read `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`; reflect preference changes rather than caching the value forever. See `motion-haptics.md` for deterministic app-owned overrides.
+
+## Official guidance
+
+- [WindowDragGesture](https://developer.apple.com/documentation/swiftui/windowdraggesture)
+- [Scene window level](https://developer.apple.com/documentation/swiftui/scene/windowlevel%28_:%29)
