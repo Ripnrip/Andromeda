@@ -213,12 +213,11 @@ dependency or required pillar.
 
 ## Open gaps and re-audit criteria
 
-- Land the tested HUD journal/session-dump + visibility-policy slice on Andromeda main;
-  keep distinct capability identity and cloak→internal E2E coverage.
+- HUD journal/session-dump is on main (`memory.journal`, `memory.session_dump`). Remaining: cloak→internal E2E if a path still lacks it.
 - Add optional `visibility` and `content_hash` to Python materialized-note contracts;
   interpret missing visibility as private.
 - Prove public/friends-only CloudKit and vector export; do not call CloudKit shipped first.
-- Retire `infer.write` from client menus (shim → `WriteKind.inferAliasDeprecated`);
+- `infer.write` is retired from client menus (shim still parses old strings → `WriteKind.inferAliasDeprecated`);
   keep real LLM under Autocache / `write.too` / future `infer.generate` — see
   [MEMORY-CURTAIN-CONSOLIDATION.md](./MEMORY-CURTAIN-CONSOLIDATION.md).
 - Promote page/structured index + graphify in `memory.recall`; demote ripgrep to
