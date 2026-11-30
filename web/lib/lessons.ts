@@ -28,6 +28,24 @@ export const KIND_LABEL: Record<LessonKind, string> = {
   "case-study": "Case study",
 }
 
+// One download contract for the catalog, lesson actions, and shipped pack.
+export const LESSON_DOWNLOADS = {
+  reviewGate: { label: "swift-review-gate.zip", href: "/api/lessons/download?artifact=swift-review-gate", filename: "swift-review-gate.zip" },
+  swiftCanon: { label: "swift-canon.zip", href: "/api/lessons/download?artifact=swift-canon", filename: "swift-canon.zip" },
+  antiPatterns: { label: "anti-patterns.md", href: "/lessons/pack/anti-patterns.md", filename: "anti-patterns.md" },
+  prTemplate: { label: "PULL_REQUEST_TEMPLATE.md", href: "/api/lessons/download?artifact=PR%20template", filename: "PULL_REQUEST_TEMPLATE.md" },
+  appControl: { label: "app-control.md", href: "/api/lessons/download?artifact=app-control", filename: "app-control.md" },
+  uiDesign: { label: "swift-ui-design-resource.md", href: "/lessons/pack/swift-ui-design-resource.md", filename: "swift-ui-design-resource.md" },
+  diagrams: { label: "sequence-diagram.mmd", href: "/lessons/pack/sequence-diagram.mmd", filename: "sequence-diagram.mmd" },
+} satisfies Record<string, LessonDownload>
+
+export const LESSON_PACK: LessonDownload[] = [
+  ...Object.values(LESSON_DOWNLOADS),
+  { label: "swift-review-gate.md", href: "/lessons/pack/swift-review-gate.md", filename: "swift-review-gate.md" },
+  { label: "swift-canon.md", href: "/lessons/pack/swift-canon.md", filename: "swift-canon.md" },
+  { label: "README.md", href: "/lessons/pack/README.md", filename: "README.md" },
+]
+
 export const LESSONS: Lesson[] = [
   {
     slug: "review-gate",
@@ -39,7 +57,7 @@ export const LESSONS: Lesson[] = [
     status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/tree/main/.claude/skills/swift-review-gate",
     downloads: [
-      { label: "skill pack", href: "/lessons/pack/swift-review-gate.zip", filename: "swift-review-gate.zip" },
+      LESSON_DOWNLOADS.reviewGate,
     ],
   },
   {
@@ -52,7 +70,7 @@ export const LESSONS: Lesson[] = [
     status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/tree/main/.claude/skills/swift-canon",
     downloads: [
-      { label: "skill pack", href: "/lessons/pack/swift-canon.zip", filename: "swift-canon.zip" },
+      LESSON_DOWNLOADS.swiftCanon,
     ],
   },
   {
@@ -66,11 +84,7 @@ export const LESSONS: Lesson[] = [
     github:
       "https://github.com/Ripnrip/Andromeda/blob/main/.claude/skills/swift-canon/references/anti-patterns.md",
     downloads: [
-      {
-        label: "anti-patterns.md",
-        href: "/lessons/pack/anti-patterns.md",
-        filename: "anti-patterns.md",
-      },
+      LESSON_DOWNLOADS.antiPatterns,
     ],
   },
   {
@@ -80,14 +94,10 @@ export const LESSONS: Lesson[] = [
     summary:
       "Sequence/flow diagram is law. Visual evidence is law. The six merge-blocker boxes from the review gate belong on the template so authors see them at PR-open time.",
     kind: "template",
-    status: "partial",
+    status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/blob/main/.github/PULL_REQUEST_TEMPLATE.md",
     downloads: [
-      {
-        label: "PULL_REQUEST_TEMPLATE.md",
-        href: "/lessons/pack/PULL_REQUEST_TEMPLATE.md",
-        filename: "PULL_REQUEST_TEMPLATE.md",
-      },
+      LESSON_DOWNLOADS.prTemplate,
     ],
   },
   {
@@ -95,7 +105,7 @@ export const LESSONS: Lesson[] = [
     title: "AndromedaUI",
     eyebrow: "Component library",
     summary:
-      "Instrumentable primitives, not smart widgets. Caller-supplied identifiers, no networking inside GlassCard. Previews and snapshots already exist — App Control is the headed-drive half.",
+      "Instrumentable primitives on shared design tokens (BIN-271). Caller-supplied identifiers, no networking inside GlassCard. Previews and snapshots exist — App Control is the headed-drive half.",
     kind: "ui",
     status: "partial",
     github: "https://github.com/Ripnrip/Andromeda/tree/main/Packages/AndromedaUI",
@@ -106,11 +116,25 @@ export const LESSONS: Lesson[] = [
     title: "App Control",
     eyebrow: "Drivable UI",
     summary:
-      "Not the product Control Plane. A debug/test adapter: identifiers, GET /state, POST /action, GET /screenshot. Same methods the buttons call. Loopback, env-gated, typed enum — never a second HTTP host.",
+      "Not the product Control Plane. HUD loopback plane on main (HAB-838): identifiers, GET /state, POST /action, GET /screenshot, triple lock. Same methods the buttons call. Env-gated — never a second public host.",
     kind: "ui",
-    status: "spec",
+    status: "partial",
+    github: "https://github.com/Ripnrip/Andromeda/blob/main/docs/APP-CONTROL-HUD.md",
     downloads: [
-      { label: "app-control.md", href: "/lessons/pack/app-control.md", filename: "app-control.md" },
+      LESSON_DOWNLOADS.appControl,
+    ],
+  },
+  {
+    slug: "swift-ui-design",
+    title: "Swift & Apple UI design",
+    eyebrow: "Native craft standard",
+    summary:
+      "Unified design resource for native surfaces: drivable UI, Inject hot reload, previews, SF Symbols/typography, fleet Swift canon, and the 15-question gate — without AI slop.",
+    kind: "canon",
+    status: "shipped",
+    github: "https://github.com/Ripnrip/Andromeda/blob/main/docs/SWIFT-UI-DESIGN-RESOURCE.md",
+    downloads: [
+      LESSON_DOWNLOADS.uiDesign,
     ],
   },
   {
@@ -138,15 +162,12 @@ export const LESSONS: Lesson[] = [
     kind: "diagram",
     status: "shipped",
     downloads: [
-      {
-        label: "sequence-diagram.mmd",
-        href: "/lessons/pack/sequence-diagram.mmd",
-        filename: "sequence-diagram.mmd",
-      },
+      LESSON_DOWNLOADS.diagrams,
     ],
   },
 ]
 
+/** Look up only catalogued lesson slugs; unknown routes remain not found. */
 export function lessonBySlug(slug: string): Lesson | undefined {
   return LESSONS.find((l) => l.slug === slug)
 }

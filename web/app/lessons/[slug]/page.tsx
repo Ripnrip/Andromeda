@@ -14,12 +14,16 @@ import {
   lessonBySlug,
 } from "@/lib/lessons"
 
+const LINK_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+
+/** Pre-render every known lesson without dropping the latest-main catalog entries. */
 export function generateStaticParams() {
   return LESSONS.map((l) => ({ slug: l.slug }))
 }
 
 type LessonParams = { slug: string }
 
+/** Project the catalog title and summary into route metadata. */
 export async function generateMetadata({
   params,
 }: {
@@ -34,6 +38,7 @@ export async function generateMetadata({
   }
 }
 
+/** Render a catalogued lesson with honest artifact status and explicit resource actions. */
 export default async function LessonPage({ params }: { params: Promise<LessonParams> }) {
   const { slug } = await params
   const lesson = lessonBySlug(slug)
@@ -41,50 +46,52 @@ export default async function LessonPage({ params }: { params: Promise<LessonPar
 
   return (
     <LessonsShell active={lesson.slug}>
-      <p className="font-mono text-xs uppercase tracking-[0.3em] text-primary">{lesson.eyebrow}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <h1 className="font-serif text-4xl tracking-tight md:text-5xl">{lesson.title}</h1>
-        <StatusDot status={lesson.status} withLabel />
-        <span className="font-mono text-xs text-muted-foreground">{KIND_LABEL[lesson.kind]}</span>
-      </div>
-      <p className="mt-4 max-w-2xl text-pretty leading-relaxed text-muted-foreground">{lesson.summary}</p>
-
-      <div className="mt-6 flex flex-wrap gap-3">
-        {lesson.downloads.map((d) => (
-          <a
-            key={d.href}
-            href={d.href}
-            download={d.filename}
-            className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 font-mono text-xs text-foreground hover:border-primary/40 hover:text-primary"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {d.label}
-          </a>
-        ))}
-        {lesson.github && (
-          <a
-            href={lesson.github}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 font-mono text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            git home
-          </a>
-        )}
+      <header>
         <Link
           href="/lessons"
-          className="inline-flex items-center rounded-lg px-3 py-2 font-mono text-xs text-muted-foreground hover:text-foreground"
+          className={`mb-6 inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground ${LINK_FOCUS}`}
         >
-          ← catalog
+          ← All lessons
         </Link>
-      </div>
-
-      <div className="mt-10">{renderBody(lesson.slug)}</div>
+        <div className="flex items-center gap-3">
+          <span aria-hidden="true" className="h-px w-8 shrink-0 bg-primary/60" />
+          <p className="font-mono text-xs uppercase tracking-[0.3em] text-primary">{lesson.eyebrow}</p>
+        </div>
+        <h1 className="mt-4 break-words text-balance font-serif text-4xl leading-[1.1] tracking-tight sm:text-5xl md:text-6xl">{lesson.title}</h1>
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <StatusDot status={lesson.status} withLabel />
+          <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">{KIND_LABEL[lesson.kind]}</span>
+        </div>
+        <p className="mt-5 max-w-2xl text-pretty leading-relaxed text-muted-foreground">{lesson.summary}</p>
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {lesson.downloads.filter((resource) => resource.filename).map((resource) => (
+            <a key={resource.href} href={resource.href} download={resource.filename} aria-label={`Download ${resource.filename}`} className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm hover:border-primary/50 hover:text-primary sm:justify-start ${LINK_FOCUS}`}>
+              <Download aria-hidden="true" className="h-4 w-4 shrink-0" />
+              <span className="break-all font-mono text-xs">{resource.label}</span>
+            </a>
+          ))}
+          {lesson.github && (
+            <a href={lesson.github} target="_blank" rel="noreferrer" aria-label={`View ${lesson.title} source on GitHub (new tab)`} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border px-5 py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-foreground ${LINK_FOCUS}`}>
+              <ExternalLink aria-hidden="true" className="h-4 w-4" />
+              {lesson.kind === "case-study" ? "Open repository" : "View source"}
+            </a>
+          )}
+        </div>
+        {lesson.downloads.some((resource) => resource.filename?.endsWith(".zip")) && (
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">ZIP · Installable skill tree. The pack also includes a readable Markdown copy.</p>
+        )}
+      </header>
+      <div className="mt-14 border-t border-border/60 pt-10">{renderBody(lesson.slug)}</div>
+      <footer className="mt-14 border-t border-border/60 pt-6">
+        <Link href="/lessons#pack" className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground ${LINK_FOCUS}`}>
+          <Download aria-hidden="true" className="h-4 w-4" /> Browse all pack resources
+        </Link>
+      </footer>
     </LessonsShell>
   )
 }
 
+/** Select the detailed body for each current catalog entry. */
 function renderBody(slug: string) {
   switch (slug) {
     case "review-gate":
@@ -99,6 +106,14 @@ function renderBody(slug: string) {
       return <UiBody />
     case "app-control":
       return <AppControlBody />
+    case "swift-ui-design":
+      return (
+        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+          Full resource is the downloadable markdown (and the git path above). Keep native craft and
+          App Control / review-gate links in one place so design agents do not invent a parallel
+          standard.
+        </p>
+      )
     case "claude-mem-for-all":
       return <CaseStudyBody />
     case "diagrams":
@@ -108,6 +123,7 @@ function renderBody(slug: string) {
   }
 }
 
+/** Group all fifteen questions, preserving the six explicit merge blockers. */
 function GateBody() {
   const groups = [...new Set(GATE_QUESTIONS.map((q) => q.group))]
   return (
@@ -147,6 +163,7 @@ function GateBody() {
   )
 }
 
+/** List the references shipped alongside the Swift Canon skill. */
 function CanonBody() {
   return (
     <div className="space-y-6">
@@ -157,8 +174,8 @@ function CanonBody() {
       </p>
       <ul className="divide-y divide-border/60 rounded-2xl border border-border bg-card/40">
         {CANON_REFERENCES.map((r) => (
-          <li key={r.file} className="flex items-baseline justify-between gap-4 px-4 py-2.5">
-            <code className="font-mono text-xs text-foreground">{r.file}</code>
+          <li key={r.file} className="flex flex-col gap-1 px-6 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <code className="break-all font-mono text-xs text-foreground">{r.file}</code>
             <span className="text-xs text-muted-foreground">{r.use}</span>
           </li>
         ))}
@@ -167,6 +184,7 @@ function CanonBody() {
   )
 }
 
+/** Keep the numbered anti-pattern exhibits and their caveats visible. */
 function AntiBody() {
   return (
     <ol className="space-y-2">
@@ -183,21 +201,22 @@ function AntiBody() {
   )
 }
 
+/** Describe the current repository template rather than the stale PR's intended version. */
 function TemplateBody() {
   return (
     <div className="max-w-2xl space-y-4 text-sm leading-relaxed text-muted-foreground">
       <p>
-        The template in git today already requires a mermaid sequence/flow diagram and visual
-        evidence. The six merge-blocker checkboxes (Q1, Q2, Q6, Q8, Q9, Q14) are the follow-up so
-        every PR opens with the gate staring at the author. Honesty: those boxes ride the review-gate
-        workstream and may lag <code className="text-foreground">main</code> — the pack file is the
-        intended latest.
+        The repository template requires a Mermaid sequence/flow diagram for behavioral changes,
+        visual evidence for UI changes, and explicit answers to the six merge-blocker questions
+        (Q1, Q2, Q6, Q8, Q9, Q14). Keep every section; use N/A with a reason when it does not apply.
+        A checked box is not a substitute for the proof it asks for.
       </p>
-      <p>Required sections, in order: What / Why / Sequence diagram / Visual evidence / Test plan / Secrets posture / Blast radius / Review gate.</p>
+      <p>Required sections, in order: What changed / Why / Sequence & flow / Visual evidence / Test plan / Review gate / Secrets & data posture / Blast radius & rollback / Self-evaluation.</p>
     </div>
   )
 }
 
+/** Preserve the native component library's existing craft and accessibility requirements. */
 function UiBody() {
   return (
     <div className="max-w-2xl space-y-4 text-sm leading-relaxed text-muted-foreground">
@@ -216,6 +235,7 @@ function UiBody() {
   )
 }
 
+/** Distinguish product control from the debug/test drivability adapter. */
 function AppControlBody() {
   return (
     <div className="space-y-8">
@@ -321,6 +341,7 @@ function CaseStudyBody() {
   )
 }
 
+/** Show the editable behavioral diagram without forcing the whole page to scroll sideways. */
 function DiagramsBody() {
   return (
     <div className="max-w-2xl space-y-4 text-sm leading-relaxed text-muted-foreground">
@@ -330,7 +351,7 @@ function DiagramsBody() {
         <code className="text-foreground">stateDiagram</code> of what the PR does, rendered with{" "}
         <code className="text-foreground">mmdc</code> for review. Pure docs/config may mark n/a.
       </p>
-      <pre className="overflow-x-auto rounded-2xl border border-border bg-card/60 p-4 font-mono text-xs text-foreground">
+      <pre tabIndex={0} aria-label="Editable Mermaid sequence diagram" className={`overflow-x-auto rounded-xl border border-border bg-card p-6 font-mono text-xs leading-relaxed text-foreground ${LINK_FOCUS}`}>
         {`sequenceDiagram
     participant Human
     participant UI as Headed UI

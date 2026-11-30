@@ -2,6 +2,46 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-11-30 — Deploy-safe lesson downloads and honest presentation
+
+- Lesson skills now download as complete, deterministic ZIPs shipped inside the web deployment; Markdown resources and the current PR template retain accurate filenames.
+- Preserved all nine lesson pages and the native UI design resource, with responsive catalog/navigation, keyboard skip access, and light/dark review evidence.
+- Public skill exports replace local checkout/proof examples with explicit placeholders without dropping reference members.
+- Status copy remains conservative and activity examples are visibly disconnected demos. This update does not claim new runtime pillars are shipped.
+
+## 2026-10-14 — Every Swift colour on the design tokens (BIN-271 wave 2)
+
+### Added
+- `alert` token (`#FB817A` dark, `#BE2E31` light) across `globals.css`, DESIGN.md, `AndromedaPalette` / `AndromedaTheme` and both package `DesignToken` copies — the one destructive hue, for failed / blocked / contradicted. `BrandStatus.failed` (word FAILED) uses it.
+- Orchestrator `DesignToken` mirror (dark + light) with a parity test; `OrchestratorPalette` is built from it.
+
+### Changed
+- HUD colours are aliases of `AndromedaTheme` (AndromedaHUDCore depends on AndromedaBrand). A yellow fleet / chain status now renders `partial` amber instead of alert-red or system orange; a server that isn't listening renders `spec` (offline) instead of alert.
+- `raw-color-literal` canon lint is an **error**: a colour literal outside the token files fails CI. The Dreaming / memory-graph illustration colours are annotated exceptions in one block.
+
+### Deprecated
+- `AndromedaDomain.AndromedaColor` — use `AndromedaPalette` / `AndromedaTheme`. Its cases now carry their token values and are parity-tested.
+
+## 2026-08-26 — Plans vault: memory bridge + herd-gather roadmaps (HAB-365 / HAB-362)
+
+**Tone hat:** Archivist with a lantern 🏮
+**Commit message of the day:** `docs: open the Plans vault — bridge + sweep roadmaps, event-law codified`
+**Steps taken (UTC):** Verified MemoryKit's actual substrate against the year-old bridge draft (Realm→SwiftData correction; JSONOutboxAuthority already ships the push machinery); upgraded the plan DRAFT→PHASE-1 PLANNED with executable phases; opened `Plans/` as the home for executable roadmaps; wrote the terminal-sweep roadmap beside it.
+
+### Added
+- `Plans/` — the executable-roadmaps home (first residents below).
+- `Plans/2026-08-26-memory-bridge-plan.md` — Andromeda ↔ claude knowledge-stack bridge: locked schema mapping, Phase 0 gateway surface (`POST /v1/memory/retain`, export, tombstone), pull-before-push ordering. Canonical copy; the `andromeda-sync` skill's BRIDGE-PLAN.md defers to it.
+- `Plans/2026-08-26-herd-gather-roadmap.md` — terminal sweep → fresh Herd workspace (never fuses) → recap/filing pipeline; v1 shipped same day (HAB-362).
+
+### Codified
+- **Design law — the agent IS the log:** memory is event-sourced; worldview is assembled from agent-attributed events, projections are rebuildable derivatives. The bridge pushes retain/forget events (never state blobs), keeps `agent`/`provenance` first-class, surfaces `deadLetter` honestly, and never lets a recap masquerade as the record.
+
+### Reflection
+- The draft waited a year for an ingest endpoint that was half-built the whole time. Reading the source *is* the roadmap. 🏮
+
+### Easter egg
+- Realm ghosts exorcised: 1. Sweeps filed with evidence: 8 tabs. 🧹
+
 ## 2026-08-08 — Universal agent memory over MCP
 
 **Tone hat:** Hacker 🕶️

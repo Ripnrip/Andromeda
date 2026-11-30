@@ -5,7 +5,16 @@ import SwiftUI
 public enum MemoryState: String, PillarState {
     case forming, consolidating, recalled, decaying, conflicted
 
-    public var label: String { "memory." + rawValue }
+    /// Client-facing label — exhaustive so renaming a case cannot silently drift the contract.
+    public var label: String {
+        switch self {
+        case .forming:       "memory.forming"
+        case .consolidating: "memory.consolidating"
+        case .recalled:      "memory.recalled"
+        case .decaying:      "memory.decaying"
+        case .conflicted:    "memory.conflicted"
+        }
+    }
 
     public var accent: Color {
         switch self {
@@ -276,7 +285,7 @@ public enum ProxyState: String, PillarState {
     }
     public var badge: String {
         switch self {
-        case .proxying: "proxying · warm"; case .streaming: "streaming · infer.deep"
+        case .proxying: "proxying · warm"; case .streaming: "streaming · infer.generate"
         case .routing:  "routing · re-routed"; case .tokens: "token meter · live"
         }
     }
@@ -284,7 +293,7 @@ public enum ProxyState: String, PillarState {
         switch self {
         case .proxying:  "gateway warm · upstream thinking…"
         case .streaming: "decoding 41 tok/s · block 7"
-        case .routing:   "infer.deep saturated → infer.fast · 4ms triage"
+        case .routing:   "infer.generate saturated → write.too · 4ms triage"
         case .tokens:    "spend visible before it becomes a surprise"
         }
     }
@@ -303,7 +312,7 @@ public enum ProxyState: String, PillarState {
 
     /// Stable capability IDs only — upstream provider/model brands stay
     /// behind the operator curtain (AGENTS.md capability hiding).
-    public static let models = ["infer.deep", "infer.fast", "infer.local"]
+    public static let models = ["infer.generate", "write.too", "autocache"]
     /// Which upstream is carrying the request, if any.
     public var activeModel: Int? {
         switch self { case .routing: 1; case .proxying, .streaming: 0; case .tokens: nil }
@@ -412,7 +421,15 @@ public enum FabricState: String, PillarState {
     case web, graph, vector, procedural
 
     /// The label clients see — namespaced, never a bare store category.
-    public var label: String { "memory." + (self == .procedural ? "steps" : rawValue) }
+    /// Exhaustive switch keeps capability IDs compiler-checked (not rawValue concat).
+    public var label: String {
+        switch self {
+        case .web:        "memory.web"
+        case .graph:      "memory.graph"
+        case .vector:     "memory.vector"
+        case .procedural: "memory.steps"
+        }
+    }
 
     public var accent: Color {
         switch self {
@@ -422,8 +439,8 @@ public enum FabricState: String, PillarState {
     }
     public var badge: String {
         switch self {
-        case .web: "memory.web · fresh facts"; case .graph: "memory.graph · temporal"
-        case .vector: "memory.vector · neighbours"; case .procedural: "memory.steps · 3/6"
+        case .web: "\(label) · fresh facts"; case .graph: "\(label) · temporal"
+        case .vector: "\(label) · neighbours"; case .procedural: "\(label) · 3/6"
         }
     }
     public var log: String {
@@ -503,5 +520,10 @@ public enum FleetState: String, PillarState {
     ]
     /// Capability IDs under the memory.* namespace, not engine brands
     /// (curtain law) — FleetScene shows these directly as node labels.
-    public static let backends = ["memory.vector", "memory.graph", "memory.episodic", "memory.web"]
+    public static let backends = [
+        FabricState.vector.label,
+        FabricState.graph.label,
+        "memory.episodic",
+        FabricState.web.label,
+    ]
 }

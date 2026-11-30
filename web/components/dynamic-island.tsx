@@ -1,86 +1,72 @@
 "use client"
 
 import { useState } from "react"
-import { SignalHigh } from "lucide-react"
+import { playUiSound } from "@/lib/ui-sound"
 
+/** Demonstrate the expandable activity surface without claiming a live fleet connection. */
 export function DynamicIsland() {
   const [expanded, setExpanded] = useState(false)
 
+  /** Expand or collapse the specimen, honoring the visitor's sound preference. */
+  const toggle = () => {
+    playUiSound(expanded ? "toggle-off" : "pop")
+    setExpanded((value) => !value)
+  }
+
   return (
-    <div className="flex flex-col items-center gap-4">
+    <div className="flex w-full flex-col items-center gap-4">
       <button
-        onClick={() => setExpanded((v) => !v)}
+        type="button"
+        onClick={toggle}
         aria-expanded={expanded}
-        aria-label={expanded ? "Collapse live activity" : "Expand live activity"}
-        className={[
-          "group overflow-hidden bg-black text-left text-foreground ring-1 ring-white/10 transition-all duration-500 ease-out",
-          expanded
-            ? "w-[380px] rounded-[28px] p-4 shadow-[0_30px_80px_-20px_oklch(0.05_0.02_210)]"
-            : "flex h-11 w-[300px] items-center gap-3 rounded-full px-4",
-        ].join(" ")}
+        aria-label={expanded ? "Collapse activity demo" : "Expand activity demo"}
+        className={`w-full max-w-[380px] border border-border bg-popover text-left text-foreground transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none ${expanded ? "rounded-2xl p-6" : "flex min-h-11 items-center gap-3 rounded-full px-4 py-3"}`}
       >
         {expanded ? <IslandExpanded /> : <IslandIdle />}
       </button>
-      <p className="font-serif text-sm italic text-muted-foreground">
-        {expanded ? "memory.store is live — click to collapse to the notch" : "Ambient pulse lives at the notch — click to peek"}
+      <p className="text-center text-sm leading-relaxed text-muted-foreground">
+        Activity demo · no live telemetry. {expanded ? "Click to collapse." : "Click to explore."}
       </p>
     </div>
   )
 }
 
+/** Render the idle specimen with an explicit demo label rather than a health assertion. */
 function IslandIdle() {
   return (
     <>
-      <span className="font-serif text-[15px] italic text-foreground/90">Andromeda</span>
-      <span className="ml-auto flex items-center gap-1.5">
-        <span className="relative flex h-2 w-2">
-          <span className="absolute inline-flex h-full w-full rounded-full bg-[var(--signal)] opacity-75 animate-orbital" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--signal)]" />
-        </span>
-        <SignalHigh className="h-4 w-4 text-[var(--signal)]" strokeWidth={2} />
-        <span className="font-mono text-xs tracking-wide text-[var(--signal)]">GREEN</span>
+      <span className="font-serif text-lg italic">Andromeda</span>
+      <span className="ml-auto inline-flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-spec">
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-spec" /> Demo
       </span>
-      <span className="ml-2 font-mono text-[11px] text-muted-foreground">⌘⇧Space</span>
     </>
   )
 }
 
+/** Illustrate memory capture using stable capability IDs and clearly simulated values. */
 function IslandExpanded() {
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-3">
-        <span className="relative mt-1 flex h-2.5 w-2.5 shrink-0">
-          <span className="absolute inline-flex h-full w-full rounded-full bg-primary opacity-70 animate-orbital" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono text-sm text-primary">memory.store</span>
-            <span className="font-mono text-xs text-muted-foreground">2.1s</span>
-          </div>
-          <p className="font-serif text-[15px] italic text-foreground/80">Capturing session thought…</p>
-        </div>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-sm text-primary">memory.store</span>
+        <span className="font-mono text-[11px] uppercase tracking-wider text-spec">Example only</span>
       </div>
-
-      {/* progress */}
-      <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-        <div className="h-full w-[62%] rounded-full bg-primary animate-orbital" />
+      <p className="text-sm leading-relaxed text-muted-foreground">Session capture behind the capability curtain.</p>
+      <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-secondary">
+        <div className="h-full w-[62%] rounded-full bg-primary" />
       </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Chip>
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--signal)]" /> fleet 12/12
-        </Chip>
+      <div className="flex flex-wrap items-center gap-2">
         <Chip>visibility: private</Chip>
-        <Chip>curtain ✓</Chip>
+        <Chip>fleet: not connected</Chip>
       </div>
     </div>
   )
 }
 
+/** Keep specimen metadata on shared semantic surfaces. */
 function Chip({ children }: { children: React.ReactNode }) {
   return (
-    <span className="flex items-center gap-1.5 rounded-full bg-white/8 px-2.5 py-1 font-mono text-[11px] text-foreground/80">
+    <span className="rounded-full border border-border bg-card px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
       {children}
     </span>
   )

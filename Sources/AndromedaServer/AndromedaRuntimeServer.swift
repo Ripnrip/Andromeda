@@ -60,6 +60,9 @@ public struct AndromedaRuntimeServer: Sendable {
     public let uuidProvider: any UUIDProviding
     public let logger: Logger
     public let powerCoordinator: PowerLeaseCoordinator
+    /// Hosted core-memory ingress. Nil keeps the serve surface unchanged.
+    /// Never a second daemon — this process owns the lane when set.
+    public let lettaIngress: (any LettaIngressHandling)?
 
     /// Interval between periodic projection retry drains while serving.
     private static let retryDrainInterval: Duration = .seconds(60)
@@ -73,6 +76,7 @@ public struct AndromedaRuntimeServer: Sendable {
         clock: any ClockProviding,
         uuidProvider: any UUIDProviding,
         powerCoordinator: PowerLeaseCoordinator = PowerLeaseCoordinator(),
+        lettaIngress: (any LettaIngressHandling)? = nil,
         logger: Logger = Logger(label: "andromeda.runtime")
     ) {
         self.configuration = configuration
@@ -83,6 +87,7 @@ public struct AndromedaRuntimeServer: Sendable {
         self.clock = clock
         self.uuidProvider = uuidProvider
         self.powerCoordinator = powerCoordinator
+        self.lettaIngress = lettaIngress
         self.logger = logger
     }
 
@@ -92,6 +97,7 @@ public struct AndromedaRuntimeServer: Sendable {
         operationalStoreURL: URL? = nil,
         vaultDirectoryURL: URL? = nil,
         qdrantBaseURL: URL = URL(string: "http://localhost:6333")!,
+        lettaIngress: (any LettaIngressHandling)? = nil,
         logger: Logger = Logger(label: "andromeda.runtime")
     ) throws {
         let journal = try JSONLineEventJournal(fileURL: journalFileURL)
@@ -123,6 +129,7 @@ public struct AndromedaRuntimeServer: Sendable {
             clock: LiveClock(),
             uuidProvider: LiveUUIDProvider(),
             powerCoordinator: PowerLeaseCoordinator(),
+            lettaIngress: lettaIngress,
             logger: logger
         )
     }
@@ -186,16 +193,22 @@ public struct AndromedaRuntimeServer: Sendable {
                 secrets: MacOSKeychainSecretProvider(),
                 http: URLSessionUpstreamHTTP()
             )
-            let universalTools = CompositeMCPToolServer(servers: [
+            var capabilityServers: [any MCPToolServing] = [
                 MemoryMCPToolServer(runtime: memoryRuntime),
                 broker,
-            ])
+            ]
+            if let lettaIngress {
+                capabilityServers.append(LettaIngressMCPToolServer(handler: lettaIngress))
+                logger.info("memory ingress hosted by this serve process (memory.ingress)")
+            }
+            let universalTools = CompositeMCPToolServer(servers: capabilityServers)
             MCPRoute(
                 broker: universalTools,
                 auth: MCPBearerAuth(token: mcp.bearerToken),
                 serverVersion: configuration.version
             ).register(on: router)
         }
+        registerControlPlane(on: router)
         let app = Application(
             router: router,
             configuration: .init(
@@ -205,6 +218,33 @@ public struct AndromedaRuntimeServer: Sendable {
             logger: logger
         )
         return app
+    }
+
+    /// Registers `/control/*` on the runtime router when the control plane is
+    /// armed. Off by default; requires `ANDROMEDA_CONTROL_PLANE=1` at serve
+    /// time plus the MCP bearer per request (the runtime binds 0.0.0.0 on the
+    /// tailnet — a bare env gate would expose mutation to every peer).
+    private func registerControlPlane(on router: Router<BasicRequestContext>) {
+        guard ControlPlaneRoute.isEnabled() else {
+            logger.info("control plane off (set ANDROMEDA_CONTROL_PLANE=1 to arm)")
+            return
+        }
+        guard let bearerToken = configuration.mcp?.bearerToken, !bearerToken.isEmpty else {
+            logger.warning("control plane requested but no MCP bearer configured — refusing to register")
+            return
+        }
+        ControlPlaneRoute(
+            state: ControlPlaneRuntimeState(
+                configuration: configuration,
+                memoryRuntime: memoryRuntime,
+                projectionRuntime: projectionRuntime,
+                logger: logger
+            ),
+            actions: ControlPlaneRuntimeActions(projectionRuntime: projectionRuntime, logger: logger),
+            bearerToken: bearerToken,
+            logger: logger
+        ).register(on: router)
+        logger.info("🎛️ control plane armed", metadata: ["routes": .string("/control/state /control/action /control/actions")])
     }
 
     public func run() async throws {

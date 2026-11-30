@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # Feature-branch pushes are validated via pull_request; push runs only on
+  # the default branch (prevents merge-triggered reruns clogging the queue).
+  # workflow_dispatch is the manual lane for webhook-lost pushes.
   pull_request:
+  workflow_dispatch:
   # Only run on push for the default branch (main) to catch direct merges.
   # Feature-branch pushes are validated via the pull_request trigger above;
   # this prevents merge-triggered CI reruns from clogging the queue.
@@ -20,10 +24,11 @@ jobs:
     # macOS runner is required: the snapshot suite is AppKit-guarded and would be
     # silently skipped on Linux, hiding red snapshots.
     # Snapshot PNGs are tied to this image (re-record with [record-snapshots] if changed).
-    # Hosted macOS preserves the pinned snapshot toolchain. Qdrant is reached
-    # through the ephemeral Tailscale node below; Studio remains a secondary
-    # self-hosted fallback runner.
-    runs-on: macos-15
+    # ADR-0018: macos-26 matches the fleet's OS generation, collapsing the
+    # runner-image-bound baseline drift (the 30 local snapshot failures).
+    # Qdrant is reached through the ephemeral Tailscale node below; Studio remains
+    # a secondary self-hosted fallback runner.
+    runs-on: macos-26
     steps:
       - name: Checkout
         # Pin to immutable SHA (v4.3.1); mutable @v4 tags are a supply-chain risk.
@@ -33,105 +38,46 @@ jobs:
           # against the first parent and cheaply scope CI without a full-history fetch.
           fetch-depth: 2
 
-      - name: Determine CI scope
+      # Scope classification lives in Swift (AGENTS.md: no project-maintained
+      # shell automation). A/B-verified identical to the retired bash script.
+      - name: Determine CI scope (Swift)
         id: scope
         shell: bash
         run: |
           set -euo pipefail
+          swiftc Tools/CIScope/CIScope.swift -o /tmp/ciscope
+          /tmp/ciscope --event "${{ github.event_name }}" >> "$GITHUB_OUTPUT"
 
-          if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse HEAD^1 >/dev/null 2>&1; then
-            base_ref="HEAD^1"
-          elif git rev-parse HEAD^ >/dev/null 2>&1; then
-            base_ref="HEAD^"
+      # Baselines must be recorded on macos-26 + Xcode 26.6 (this job; ADR-0018). Other
+      # OS/Xcode combinations will not pixel-match the runner. Tip a commit with [record-snapshots]
+      # to rewrite **/__Snapshots__ here, then download the artifact and commit.
+      # pull_request checkouts are merge commits whose message often mirrors the PR title —
+      # only the PR head tip commit message may enable record mode.
+      # A [record-snapshots] tip is an image-change event: record mode forces EVERY
+      # snapshot lane below regardless of diff scope (Codex P1 on #65 — a runner-image
+      # bump invalidates all baseline trees, not just the lanes the diff happens to
+      # enable). Runs before the lane early-exit so record tips never dead-end.
+      - name: Detect snapshot record mode
+        id: snapshots
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_HEAD_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$PR_HEAD_SHA"
+            MSG="$(git log -1 --pretty=%s "$PR_HEAD_SHA")"
           else
-            base_ref="$(git rev-list --max-parents=0 HEAD)"
+            MSG="$(git log -1 --pretty=%s)"
           fi
-
-          run_root=false
-          run_root_e2e=false
-          run_memorykit=false
-          run_memorykit_live_e2e=false
-          run_anima=false
-          run_andromeda_mcp=false
-          run_powerkit=false
-          run_statusline=false
-          run_andromeda_ui=false
-
-          while IFS= read -r file; do
-            [ -z "$file" ] && continue
-            echo "changed: $file"
-
-            case "$file" in
-              .github/workflows/ci.yml)
-                run_root=true
-                run_root_e2e=true
-                run_memorykit=true
-                run_memorykit_live_e2e=true
-                run_anima=true
-                ;;
-              Package.swift|Package.resolved|Sources/*|Tests/*)
-                run_root=true
-                ;;
-              Packages/MemoryKit/Package.swift|Packages/MemoryKit/Package.resolved|Packages/MemoryKit/Sources/*|Packages/MemoryKit/Tests/*)
-                run_root=true
-                run_memorykit=true
-                ;;
-              Packages/Anima/Package.swift|Packages/Anima/Package.resolved|Packages/Anima/Sources/*|Packages/Anima/Tests/*)
-                run_anima=true
-                ;;
-              Packages/AndromedaMCP/Package.swift|Packages/AndromedaMCP/Package.resolved|Packages/AndromedaMCP/Sources/*|Packages/AndromedaMCP/Tests/*)
-                run_andromeda_mcp=true
-                ;;
-              Packages/AndromedaPowerKit/*)
-                run_powerkit=true
-                ;;
-              Packages/AndromedaStatusline/Package.swift|Packages/AndromedaStatusline/Package.resolved|Packages/AndromedaStatusline/Sources/*|Packages/AndromedaStatusline/Tests/*)
-                run_statusline=true
-                ;;
-              Packages/AndromedaUI/Package.swift|Packages/AndromedaUI/Package.resolved|Packages/AndromedaUI/Sources/*|Packages/AndromedaUI/Tests/*)
-                run_andromeda_ui=true
-                ;;
-            esac
-
-            case "$file" in
-              .github/workflows/ci.yml|Package.swift|Package.resolved|Packages/MemoryKit/Package.swift|Packages/MemoryKit/Package.resolved|Packages/MemoryKit/Sources/*|Packages/MemoryKit/Tests/*|Sources/AndromedaMemory/*|Sources/AndromedaProjections/*|Tests/AndromedaProjectionTests/*|Sources/AndromedaHUDCore/*|Sources/AndromedaHomeCore/*|Tests/AndromedaHUDTests/*|Tests/AndromedaHomeTests/*)
-                run_root_e2e=true
-                ;;
-            esac
-
-            case "$file" in
-              .github/workflows/ci.yml|Packages/MemoryKit/Package.swift|Packages/MemoryKit/Package.resolved|Packages/MemoryKit/Sources/*|Packages/MemoryKit/Tests/*)
-                run_memorykit_live_e2e=true
-                ;;
-            esac
-          done < <(git diff --name-only "$base_ref" HEAD)
-
-          needs_qdrant=false
-          if [ "$run_root_e2e" = true ] || [ "$run_memorykit_live_e2e" = true ]; then
-            needs_qdrant=true
+          if printf '%s' "$MSG" | grep -q '\[record-snapshots\]'; then
+            echo "record=true" >> "$GITHUB_OUTPUT"
+            echo "SNAPSHOT_TESTING_RECORD enabled for this commit"
+          else
+            echo "record=false" >> "$GITHUB_OUTPUT"
           fi
-
-          any_lane=false
-          if [ "$run_root" = true ] || [ "$run_memorykit" = true ] || [ "$run_anima" = true ] || [ "$run_andromeda_mcp" = true ] || [ "$run_powerkit" = true ] || [ "$run_statusline" = true ] || [ "$run_andromeda_ui" = true ]; then
-            any_lane=true
-          fi
-
-          {
-            echo "run_root=$run_root"
-            echo "run_root_e2e=$run_root_e2e"
-            echo "run_memorykit=$run_memorykit"
-            echo "run_memorykit_live_e2e=$run_memorykit_live_e2e"
-            echo "run_anima=$run_anima"
-            echo "run_andromeda_mcp=$run_andromeda_mcp"
-            echo "run_powerkit=$run_powerkit"
-            echo "run_statusline=$run_statusline"
-            echo "run_andromeda_ui=$run_andromeda_ui"
-            echo "needs_qdrant=$needs_qdrant"
-            echo "any_lane=$any_lane"
-          } >> "$GITHUB_OUTPUT"
 
       - name: No build/test lanes matched this diff
-        if: steps.scope.outputs.any_lane != 'true'
+        if: steps.scope.outputs.any_lane != 'true' && steps.snapshots.outputs.record != 'true'
         run: echo "Docs/config-only diff — skipping Swift build/test lanes."
 
       # Canon lint (swift-canon enforcement): ast-grep rules in canon/ast-grep/.
@@ -146,29 +92,47 @@ jobs:
           brew install ast-grep
           sg scan
 
-      - name: Select Xcode 16.4 (Swift 6.1)
-        if: steps.scope.outputs.any_lane == 'true'
+      - name: Select Xcode 26.6 (Swift 6.1+)
+        if: steps.scope.outputs.any_lane == 'true' || steps.snapshots.outputs.record == 'true'
         # Package.swift requires swift-tools-version 6.1; pin Xcode so the toolchain
-        # does not drift when the hosted runner default changes.
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+        # does not drift when the hosted runner default changes. ADR-0018: macos-26
+        # image ships Xcode 26.6 as default — same major as the fleet.
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app
 
       - name: Swift version
         if: steps.scope.outputs.any_lane == 'true'
         run: swift --version
 
-      - name: Cache SwiftPM shared dependency artifacts
+      # Orchestrator snapshots render JetBrainsMono; macOS silently substitutes
+      # a fallback font when it is absent, shifting text metrics and failing
+      # pixel-diffs (run 33792817515, PR #65). The cask installs all faces
+      # directly into ~/Library/Fonts — no manual copy needed (the Caskroom
+      # layout does not keep per-face ttf paths; copying from it broke the
+      # first attempt, run 33955991024).
+      - name: Install UI fonts (JetBrainsMono)
         if: steps.scope.outputs.any_lane == 'true'
+        run: |
+          brew install --cask font-jetbrains-mono
+          font_found=""
+          for font in "$HOME/Library/Fonts"/JetBrainsMono-Regular*; do
+            [ -e "$font" ] && font_found="$font" && break
+          done
+          [ -n "$font_found" ] \
+            || { echo "JetBrainsMono-Regular not found after cask install"; exit 1; }
+
+      - name: Cache SwiftPM shared dependency artifacts
+        if: steps.scope.outputs.any_lane == 'true' || steps.snapshots.outputs.record == 'true'
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
             ~/.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-shared-${{ runner.os }}-xcode-16.4-${{ hashFiles('Package.swift', 'Package.resolved', 'Packages/MemoryKit/Package.swift', 'Packages/MemoryKit/Package.resolved', 'Packages/Anima/Package.swift', 'Packages/Anima/Package.resolved') }}
+          key: swiftpm-shared-${{ runner.os }}-xcode-26-6-${{ hashFiles('Package.swift', 'Package.resolved', 'Packages/MemoryKit/Package.swift', 'Packages/MemoryKit/Package.resolved', 'Packages/Anima/Package.swift', 'Packages/Anima/Package.resolved') }}
           restore-keys: |
-            swiftpm-shared-${{ runner.os }}-xcode-16.4-
+            swiftpm-shared-${{ runner.os }}-xcode-26-6-
 
       - name: Cache Swift build artifacts
-        if: steps.scope.outputs.any_lane == 'true'
+        if: steps.scope.outputs.any_lane == 'true' || steps.snapshots.outputs.record == 'true'
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
@@ -177,26 +141,28 @@ jobs:
             Packages/Anima/.build
           # Key on manifests/lockfiles only so identical dependency graphs can reuse
           # incremental build products across reruns and nearby PRs.
-          key: swiftpm-builds-${{ runner.os }}-xcode-16.4-${{ hashFiles('Package.swift', 'Package.resolved', 'Packages/MemoryKit/Package.swift', 'Packages/MemoryKit/Package.resolved', 'Packages/Anima/Package.swift', 'Packages/Anima/Package.resolved') }}
+          key: swiftpm-builds-${{ runner.os }}-xcode-26-6-${{ hashFiles('Package.swift', 'Package.resolved', 'Packages/MemoryKit/Package.swift', 'Packages/MemoryKit/Package.resolved', 'Packages/Anima/Package.swift', 'Packages/Anima/Package.resolved') }}
           restore-keys: |
-            swiftpm-builds-${{ runner.os }}-xcode-16.4-
+            swiftpm-builds-${{ runner.os }}-xcode-26-6-
 
       # Fork PRs do not receive repository secrets (Codex P2 / BIN-218). Gate live
       # Qdrant so ordinary build+unit tests still run without TS_AUTHKEY.
+      # The live endpoint itself lives in the QDRANT_LIVE_URL repository secret.
       - name: Detect live Qdrant availability
         if: steps.scope.outputs.needs_qdrant == 'true'
         id: qdrant
         env:
           TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+          QDRANT_LIVE_URL: ${{ secrets.QDRANT_LIVE_URL }}
         run: |
-          if [ -n "$TS_AUTHKEY" ]; then
+          if [ -n "$TS_AUTHKEY" ] && [ -n "$QDRANT_LIVE_URL" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "url=http://<funnel-host>:<funnel-port>" >> "$GITHUB_OUTPUT"
-            echo "Live Qdrant enabled (TS_AUTHKEY present)"
+            echo "url=$QDRANT_LIVE_URL" >> "$GITHUB_OUTPUT"
+            echo "Live Qdrant enabled (TS_AUTHKEY + QDRANT_LIVE_URL present)"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "url=" >> "$GITHUB_OUTPUT"
-            echo "TS_AUTHKEY absent — skipping Tailscale/live Qdrant; unit tests still run"
+            echo "TS_AUTHKEY or QDRANT_LIVE_URL absent — skipping Tailscale/live Qdrant; unit tests still run"
           fi
 
       - name: Connect to Studio tailnet
@@ -234,58 +200,104 @@ jobs:
         if: steps.scope.outputs.run_root == 'true'
         run: swift build
 
-      # Baselines must be recorded on macos-15 + Xcode 16.4 (this job). Local macOS 26 /
-      # Xcode 26 PNGs will not pixel-match the runner. Tip a commit with [record-snapshots]
-      # to rewrite **/__Snapshots__ here, then download the artifact and commit.
-      # pull_request checkouts are merge commits whose message often mirrors the PR title —
-      # only the PR head tip commit message may enable record mode.
-      - name: Detect snapshot record mode
-        if: steps.scope.outputs.any_lane == 'true'
-        id: snapshots
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # SwiftLint + SwiftFormat — the Orchestrator package is under lint
+      # first (see .swiftlint.yml `included`); widen per package as they're
+      # brought in. Zero serious violations required. Runs BEFORE the test
+      # lanes (fast gate) and with `always()` semantics of its own flag —
+      # a custom `if` without a status check is implicitly ANDed with
+      # success(), so a failed test step would silently skip lint otherwise.
+      - name: Lint (swiftlint + swiftformat)
+        if: ${{ always() && steps.scope.outputs.run_orchestrator == 'true' }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_HEAD_SHA" ]; then
-            git fetch --no-tags --depth=1 origin "$PR_HEAD_SHA"
-            MSG="$(git log -1 --pretty=%s "$PR_HEAD_SHA")"
-          else
-            MSG="$(git log -1 --pretty=%s)"
-          fi
-          if printf '%s' "$MSG" | grep -q '\[record-snapshots\]'; then
-            echo "record=true" >> "$GITHUB_OUTPUT"
-            echo "SNAPSHOT_TESTING_RECORD enabled for this commit"
-          else
-            echo "record=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Pin swiftformat: the runner pool carries mixed preinstalls
+          # (0.63.1 / 0.64.0 observed same day) with conflicting indent
+          # rules — `brew install` reports up-to-date and does not upgrade.
+          # Pinning makes the gate deterministic and matches the checked-in
+          # formatting of OrchestratorSnapshotSupport.swift (0.64.x rules).
+          curl -fsSL https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.4/swiftformat.zip -o /tmp/swiftformat.zip
+          unzip -oq /tmp/swiftformat.zip -d /tmp/swiftformat-pin
+          chmod +x /tmp/swiftformat-pin/swiftformat
+          /tmp/swiftformat-pin/swiftformat --version
+          brew install swiftlint
+          # Gate: zero SERIOUS violations (errors). Warnings are visible debt.
+          swiftlint
+          /tmp/swiftformat-pin/swiftformat --lint Packages/AndromedaOrchestrator
 
       - name: Test (root package)
         if: steps.scope.outputs.run_root == 'true' && steps.snapshots.outputs.record != 'true'
         env:
           ANDROMEDA_TEST_QDRANT_URL: ${{ steps.qdrant_verify.outputs.reachable == 'true' && steps.qdrant.outputs.url || '' }}
-        # Single worker: AppKit snapshot + MainActor HUD tests contend under default
-        # Swift Testing parallelism and flake debounce / project.state timeouts on CI.
+        # Serial by design: `--num-workers 1` does NOT serialize Swift Testing under
+        # `--parallel` (run 37174849882: dozens of tests sharing start/finish
+        # instants), so main-actor-heavy suites were starving wall-clock-sensitive
+        # neighbors (debounce 30s poll, project.state 15s watchdog) queued behind
+        # their runloop pumping. Fast, main-actor-light suites only here — the six
+        # heavy ones run in their own serial step below.
         # IMPORTANT: do not set SNAPSHOT_TESTING_RECORD="" — empty still counts as set
         # in ProcessInfo.environment and forces Point-Free record=.all (always fails).
         # When url is empty, live Qdrant tests fall back to localhost and skip if down.
         shell: bash
         run: |
           set -euo pipefail
-          args=(--parallel --num-workers 1 --skip HUDRecallE2ESnapshotTests --skip ProjectionEndToEndTests --skip QdrantProjectionTests)
+          args=(--skip HUDRecallE2ESnapshotTests --skip ProjectionEndToEndTests --skip QdrantProjectionTests --skip HUDViewSnapshotTests --skip HUDComponentSnapshotTests --skip HUDComponentsSnapshotTests --skip HUDResultsViewSnapshotTests --skip HUDChainHealthViewSnapshotTests --skip HUDIdentifierTests --skip HUDModelAppControlTests)
           swift test "${args[@]}"
 
+      # The main-actor monopolists — hosted-AX walks + AppKit snapshot rendering —
+      # hold the main thread for tens of seconds on hosted runners (the identifier
+      # walk alone ran 43.5s in 37174849882). They get a serial step of their own so
+      # they can never co-run with the ceiling-bound unit tests above. That includes
+      # HUDModelAppControlTests: its ImageRenderer screenshot is a synchronous
+      # main-actor AppKit render (~7s solo, 13s+ co-run; run 38562796680) and the
+      # suite is @MainActor end to end — it starved the project.state 15s watchdog
+      # from a parallel lane. Type-name filters OR together; verified: exactly
+      # these 7 suites / 52 tests selected.
+      - name: Test (root package, main-actor heavy suites)
+        if: steps.scope.outputs.run_root == 'true' && steps.snapshots.outputs.record != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Capture must not use set -e around the substitution: a failing
+          # `swift test` otherwise exits before printf, and the job log shows
+          # only "exit code 1" (PR #108 run 45119191430).
+          set +e
+          out=$(swift test --filter HUDIdentifierTests --filter HUDViewSnapshotTests --filter HUDComponentSnapshotTests --filter HUDComponentsSnapshotTests --filter HUDResultsViewSnapshotTests --filter HUDChainHealthViewSnapshotTests --filter HUDModelAppControlTests 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$out"
+          if [ "$status" -ne 0 ]; then
+            echo "heavy-suite tests failed (exit ${status})"
+            exit "$status"
+          fi
+          # Fake-green guard: a renamed suite would empty this filter set and pass
+          # with 0 tests — fail loudly instead. (grep, not rg — runners may lack rg.)
+          printf '%s\n' "$out" | grep -q 'in 7 suites' || { echo 'heavy-suite selection shrank — expected 7 suites; update the filters above'; exit 1; }
+
+      # Compile gate BEFORE the tolerant record steps. Record mode fails the
+      # test runs on purpose (continue-on-error below), which also swallows
+      # COMPILE failures — and the artifact then re-uploads the previously
+      # committed baselines unchanged, masquerading as fresh runner output
+      # (Codex P1: every record lane gets the strict gate, not just one).
+      - name: Record gate · root package compiles
+        if: steps.snapshots.outputs.record == 'true'
+        run: swift build --build-tests
+
       - name: Test (root package, record snapshots)
-        if: steps.scope.outputs.run_root == 'true' && steps.snapshots.outputs.record == 'true'
+        if: steps.snapshots.outputs.record == 'true'
         env:
           SNAPSHOT_TESTING_RECORD: "1"
           ANDROMEDA_TEST_QDRANT_URL: ${{ steps.qdrant_verify.outputs.reachable == 'true' && steps.qdrant.outputs.url || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          args=(--parallel --num-workers 1)
-          if [ "${{ steps.scope.outputs.run_root_e2e }}" != 'true' ]; then
-            args+=(--skip HUDRecallE2ESnapshotTests --skip ProjectionEndToEndTests --skip QdrantProjectionTests)
-          fi
+          # Record tips re-record every baseline-owning suite, including
+          # HUDRecallE2ESnapshotTests (2 PNGs under Tests/AndromedaHUDTests —
+          # Codex P1: it was skipped whenever the diff didn't select the e2e
+          # lane, going stale on runner bumps). The live-infra e2e suites stay
+          # skipped: they own no upload-path baselines and their output would
+          # be environment-dependent (live Qdrant/vault).
+          # Serial: same starvation class as the lane above — record runs re-record
+          # every baseline-owning suite, heavy ones included, so --parallel is off.
+          args=(--skip ProjectionEndToEndTests --skip QdrantProjectionTests)
           swift test "${args[@]}"
         continue-on-error: true
 
@@ -299,8 +311,13 @@ jobs:
           args=(--parallel --num-workers 1 --skip RetrievalServiceVaultLiveTests)
           swift test "${args[@]}"
 
+      - name: Record gate · MemoryKit compiles
+        if: steps.snapshots.outputs.record == 'true'
+        working-directory: Packages/MemoryKit
+        run: swift build --build-tests
+
       - name: Test MemoryKit (nested package, record snapshots)
-        if: steps.scope.outputs.run_memorykit == 'true' && steps.snapshots.outputs.record == 'true'
+        if: steps.snapshots.outputs.record == 'true'
         working-directory: Packages/MemoryKit
         env:
           SNAPSHOT_TESTING_RECORD: "1"
@@ -317,7 +334,12 @@ jobs:
       - name: Test Anima (nested package, Phase 1)
         if: steps.scope.outputs.run_anima == 'true' && steps.snapshots.outputs.record != 'true'
         working-directory: Packages/Anima
-        run: swift test --parallel --num-workers 1
+        # Purge stale .build first: shared checkouts may carry modules compiled
+        # by a different Swift than the Xcode-select pin (e.g. 6.1.2 artifacts
+        # under the 6.3.3 compiler after the ADR-0018 toolchain bump).
+        run: |
+          rm -rf .build
+          swift test --parallel --num-workers 1
 
       # Nested MCP server package. The protocol tests drive the built binary
       # end-to-end and need the ast-grep engine on PATH, which GitHub runners
@@ -353,9 +375,48 @@ jobs:
         working-directory: Packages/AndromedaUI
         run: swift test --parallel --num-workers 1
 
-      - name: Test AndromedaUI (nested package, record snapshots)
-        if: steps.scope.outputs.run_andromeda_ui == 'true' && steps.snapshots.outputs.record == 'true'
+      - name: Record gate · AndromedaUI compiles
+        if: steps.snapshots.outputs.record == 'true'
         working-directory: Packages/AndromedaUI
+        run: swift build --build-tests
+
+      - name: Test AndromedaUI (nested package, record snapshots)
+        if: steps.snapshots.outputs.record == 'true'
+        working-directory: Packages/AndromedaUI
+        env:
+          SNAPSHOT_TESTING_RECORD: "1"
+        run: swift test --parallel --num-workers 1
+        continue-on-error: true
+
+      # Nested process-guardian package. Policy/coordinator tests use fixture
+      # providers and recording mocks — no live processes, no snapshots.
+      - name: Test AndromedaGuardian (nested package)
+        if: steps.scope.outputs.run_guardian == 'true'
+        working-directory: Packages/AndromedaGuardian
+        run: swift test --parallel --num-workers 1
+
+      # Nested SwiftUI orchestrator-console package. Same Gate-0 shape as
+      # AndromedaUI: preview-parity + catalogue sweep baselines are
+      # runner-image-bound; record tips rewrite them via the artifact upload.
+      - name: Test AndromedaOrchestrator (nested package)
+        if: steps.scope.outputs.run_orchestrator == 'true' && steps.snapshots.outputs.record != 'true'
+        working-directory: Packages/AndromedaOrchestrator
+        run: swift test --parallel --num-workers 1
+
+      # Compile gate BEFORE the tolerant record step. Record mode fails the
+      # test run on purpose (continue-on-error below), which also swallows
+      # COMPILE failures — and the artifact then re-uploads the previously
+      # committed baselines unchanged, masquerading as fresh runner output.
+      # This strict build makes that failure mode loud instead of silent.
+      # (Provenance rule: byte-diff the artifact against HEAD before landing.)
+      - name: Record gate · AndromedaOrchestrator compiles
+        if: steps.snapshots.outputs.record == 'true'
+        working-directory: Packages/AndromedaOrchestrator
+        run: swift build --build-tests
+
+      - name: Test AndromedaOrchestrator (nested package, record snapshots)
+        if: steps.snapshots.outputs.record == 'true'
+        working-directory: Packages/AndromedaOrchestrator
         env:
           SNAPSHOT_TESTING_RECORD: "1"
         run: swift test --parallel --num-workers 1
@@ -364,7 +425,7 @@ jobs:
       - name: Upload CI snapshot baselines
         # SnapshotTesting .all records PNGs then fails on purpose ("Record mode is on").
         # Always upload after a record tip so we can commit the rewritten baselines.
-        if: ${{ always() && steps.scope.outputs.any_lane == 'true' && steps.snapshots.outputs.record == 'true' }}
+        if: ${{ always() && steps.snapshots.outputs.record == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-snapshot-baselines-${{ github.sha }}
@@ -374,6 +435,7 @@ jobs:
             Packages/MemoryKit/Tests/MemoryKitTests/__Snapshots__/
             Packages/MemoryKit/Tests/MemoryKitTests/Snapshots/__Snapshots__/
             Packages/AndromedaUI/Tests/AndromedaUITests/__Snapshots__/
+            Packages/AndromedaOrchestrator/Tests/AndromedaOrchestratorTests/__Snapshots__/
           if-no-files-found: error
 
       # Explicit e2e gate (also covered by MemoryKit suite). Skips cleanly when
