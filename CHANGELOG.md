@@ -2,6 +2,13 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-11-30 — Dated Swift engineering resources
+
+- Refreshed the general Swift canon, Andromeda project overlay, best-practices checklist and review gate with dated source guidance while preserving historical evidence dates.
+- Synchronized all 15 review questions across the skill, canon, PR template and website; six blockers and nine judgment questions now carry explicit answer fields in the template.
+- Added the complete 60-member engineering kit, full project-overlay archive and best-practices download without expanding the four-artifact download API.
+- The release date identifies documentation, not a toolchain upgrade or new runtime-pillar readiness. Existing deployment floors and design tokens are unchanged.
+
 ## 2026-11-30 — Deploy-safe lesson downloads and honest presentation
 
 - Lesson skills now download as complete, deterministic ZIPs shipped inside the web deployment; Markdown resources and the current PR template retain accurate filenames.
