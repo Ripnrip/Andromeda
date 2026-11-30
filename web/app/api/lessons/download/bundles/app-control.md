@@ -1,6 +1,8 @@
 # App Control — HUD (`AndromedaHUD`)
 
-Programmatic app control for the HUD process (HAB-838), applying the same
+Updated: 2026-11-30
+
+Programmatic app control for the HUD process, applying the same
 pillar law as the runtime [`/control/*`](./CONTROL-PLANE-ROUTES.md) plane to
 the glass: identifiers first, curated state, typed dispatch, one funnel.
 

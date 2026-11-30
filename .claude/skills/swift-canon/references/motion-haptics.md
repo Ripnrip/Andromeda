@@ -1,5 +1,7 @@
 # Motion & Haptics
 
+Updated: 2026-11-30
+
 ## iOS haptics
 
 ```swift
@@ -7,8 +9,8 @@
 enum Haptic {
     case light, medium, success, warning, error
 
-    func play() {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
+    func play(enabled: Bool = true) {
+        guard enabled else { return }
         switch self {
         case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .medium: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -20,7 +22,12 @@ enum Haptic {
 }
 ```
 
-**Fire on transitions** — not on loops or polls.
+Fire on meaningful transitions, not loops or polls. Respect an explicit app haptics preference and hardware support. Reduce Motion controls visual motion; it does not mean the person has disabled tactile feedback. Haptics must supplement a visible/spoken result, never be the only signal. Keep feedback generators on the UI actor and prepare/reuse them only when latency warrants it.
+
+For SwiftUI-owned triggers, consider `sensoryFeedback` instead of a manual
+generator when its feedback type fits the supported platform. Use its condition
+or feedback closure to honor the app preference and meaningful transitions;
+audio/haptic availability differs by device and feedback kind.
 
 ## macOS
 
@@ -29,28 +36,46 @@ NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .d
 // .generic, .levelChange, .alignment
 ```
 
-Trackpad-capable Macs only — visual feedback primary.
+Use on supported trackpad hardware; visual feedback remains primary. Not all feedback types or devices produce equivalent sensations.
 
 ## Reduce Motion
 
-| Setting | Behavior |
-|---------|----------|
-| `accessibilityReduceMotion` | disable shake/bounce/loop |
-| `@AppStorage("reduceMotion")` | app-level override |
+Read the public system value, then combine any app-owned reduction preference using logical OR:
 
-Static fallback: color, label, icon — never motion-only information.
+```swift
+@Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+@AppStorage("reduceMotion") private var appReduceMotion = false
+
+private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
+```
+
+An app preference may reduce motion further, never force animation against the system preference. Apply it to shake, bounce, large spatial transitions, decorative loops, and reveals. Provide static labels/icons and fully revealed text so disabling animation cannot hide information. Cancel or pause already-running animation tasks when preferences or scene activity change.
+
+Apple's current public `EnvironmentValues.accessibilityReduceMotion` declaration is get-only. Do not write `.environment(\.accessibilityReduceMotion, true)` or rely on the underscored storage SPI. For deterministic previews/tests, add a writable app-owned presentation input or custom environment key and combine it with the system value. A settled-state input must affect rendering synchronously, not wait for `.task`; see `previews.md` and `testing.md`. Such an input is a recommended seam, not an assertion that a repository adapter exists.
 
 ## SF Symbols
 
 ```swift
-Image(systemName: "arrow.triangle.2.circlepath")
-    .symbolEffect(.rotate, isActive: isLoading)
+if #available(iOS 18, macOS 15, watchOS 11, tvOS 18, visionOS 2, *) {
+    Image(systemName: "arrow.triangle.2.circlepath")
+        .symbolEffect(.rotate, isActive: isLoading && !reduceMotion)
+} else {
+    Image(systemName: "arrow.triangle.2.circlepath")
+}
 ```
+
+The base symbol-effect modifier is older than `.rotate`; verify each effect independently. Use a text status or accessible value alongside a loading symbol, and stop indefinite effects when inactive or hidden.
 
 ## Sound
 
-Off by default. `@AppStorage` gate. Never auto-play alerts.
+Off by default for optional app effects, behind an explicit preference. Avoid gratuitous automatic sounds; required notifications follow the platform's authorization and user settings rather than an app bypass.
 
 ## Domain mapping
 
-Status → haptic/motion **tables** live in domain skills (e.g. anima-swift `fabric-status.md`). This doc is **how** to implement.
+Status-to-haptic/motion mappings live in domain skills, for example anima-swift `fabric-status.md`. This document explains implementation and accessibility boundaries.
+
+## Official guidance
+
+- [Reduce Motion environment value](https://developer.apple.com/documentation/swiftui/environmentvalues/accessibilityreducemotion)
+- [RotateSymbolEffect](https://developer.apple.com/documentation/symbols/rotatesymboleffect)
+- [SensoryFeedback](https://developer.apple.com/documentation/swiftui/sensoryfeedback)

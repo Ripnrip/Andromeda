@@ -173,3 +173,92 @@ test("deployment tracing includes every allowlisted bundle and no parent-directo
   assert.ok(!source.includes("execFile"))
   assert.ok(!source.includes("REPO_ROOT"))
 })
+
+/** Independently decodes stored ZIP members and rejects unsafe, duplicate or unordered names. */
+function storedMembers(archive) {
+  const members = new Map()
+  let offset = 0
+  while (offset + 30 <= archive.length && archive.readUInt32LE(offset) === 0x04034b50) {
+    assert.equal(archive.readUInt16LE(offset + 6), 0x0800)
+    assert.equal(archive.readUInt16LE(offset + 8), 0)
+    assert.equal(archive.readUInt16LE(offset + 10), 0)
+    assert.equal(archive.readUInt16LE(offset + 12), 0x0021)
+    const size = archive.readUInt32LE(offset + 18)
+    assert.equal(archive.readUInt32LE(offset + 22), size)
+    const nameLength = archive.readUInt16LE(offset + 26)
+    const extraLength = archive.readUInt16LE(offset + 28)
+    const bodyOffset = offset + 30 + nameLength + extraLength
+    assert.ok(bodyOffset + size <= archive.length)
+    const name = archive.subarray(offset + 30, offset + 30 + nameLength).toString("utf8")
+    assert.ok(!name.startsWith("/") && !name.split("/").includes(".."))
+    assert.ok(!members.has(name), `duplicate member: ${name}`)
+    members.set(name, archive.subarray(bodyOffset, bodyOffset + size))
+    offset = bodyOffset + size
+  }
+  assert.ok(offset + 4 <= archive.length)
+  assert.equal(archive.readUInt32LE(offset), 0x02014b50)
+  assert.deepEqual([...members.keys()], [...members.keys()].sort())
+  return members
+}
+
+// The overlay is a complete static export, not a new arbitrary-file API capability.
+test("project overlay preserves every reference and its public-safe source bytes", async () => {
+  const pack = path.join(web, "public/lessons/pack")
+  const members = storedMembers(await readFile(path.join(pack, "swift-skill.zip")))
+  const expected = (await markdownFiles(path.join(root, ".claude/skills/swift-skill"))).map((file) => path.relative(root, file))
+  assert.deepEqual([...members.keys()], expected)
+  for (const [name, bytes] of members) assert.deepEqual(bytes, publicProjection(await readFile(path.join(root, name))))
+  assert.deepEqual(await readFile(path.join(pack, "swift-skill.md")), publicProjection(await readFile(path.join(root, ".claude/skills/swift-skill/SKILL.md"))))
+  assert.ok(!Object.hasOwn(handler(() => { throw new Error("unexpected read") }).ARTIFACTS, "swift-skill"))
+})
+
+// Complete member equality, dated bodies and full question text are the release contracts.
+test("dated engineering kit is complete and Q1–Q15 stays synchronized with all review owners and the website", async () => {
+  const pack = path.join(web, "public/lessons/pack")
+  const members = storedMembers(await readFile(path.join(pack, "swift-engineering-kit-2026-11-30.zip")))
+  const expected = new Map()
+  for (const skill of ["swift-canon", "swift-review-gate", "swift-skill"]) {
+    for (const file of await markdownFiles(path.join(root, ".claude/skills", skill))) {
+      expected.set(path.relative(root, file), publicProjection(await readFile(file)))
+    }
+  }
+  expected.set(".github/PULL_REQUEST_TEMPLATE.md", await readFile(path.join(root, ".github/PULL_REQUEST_TEMPLATE.md")))
+  for (const name of ["README.md", "best-practices.md", "app-control.md", "swift-ui-design-resource.md", "sequence-diagram.mmd"]) {
+    expected.set(name, publicProjection(await readFile(path.join(pack, name))))
+  }
+  assert.deepEqual([...members.keys()], [...expected.keys(), "RESOURCE-RELEASE.md"].sort())
+  for (const [name, bytes] of expected) {
+    assert.deepEqual(members.get(name), bytes)
+    assert.match(bytes.toString("utf8"), /Updated: 2026-11-30/, `missing release metadata: ${name}`)
+  }
+  assert.match(members.get("RESOURCE-RELEASE.md").toString("utf8"), /Updated: 2026-11-30/)
+  assert.deepEqual(await readFile(path.join(pack, "best-practices.md")), publicProjection(await readFile(path.join(root, ".claude/skills/swift-canon/references/best-practices.md"))))
+  const owners = [".claude/skills/swift-review-gate/SKILL.md", ".claude/skills/swift-canon/references/review-canon.md", ".github/PULL_REQUEST_TEMPLATE.md"]
+  const questions = []
+  for (const owner of owners) {
+    const text = (await readFile(path.join(root, owner))).toString("utf8")
+    const entries = [...text.matchAll(/\*\*Q(\d{1,2})\.[^\n]+/g)].map((match) => [Number(match[1]), match[0]]).sort((a, b) => a[0] - b[0])
+    assert.deepEqual(entries.map(([number]) => number), Array.from({ length: 15 }, (_, index) => index + 1))
+    questions.push(entries)
+  }
+  assert.deepEqual(questions[1], questions[0])
+  assert.deepEqual(questions[2], questions[0])
+  const template = (await readFile(path.join(root, owners[2]))).toString("utf8")
+  assert.equal((template.match(/^  - Answer:/gm) ?? []).length, 15)
+  const blocking = template.split("### Six blocking questions")[1].split("### Nine judgment questions")[0]
+  assert.deepEqual([...blocking.matchAll(/\*\*Q(\d+)\./g)].map((match) => Number(match[1])), [1, 2, 6, 8, 9, 14])
+  // Execute the shipped pure metadata module; compare its intentional plain-text projection.
+  const metadata = ts.transpileModule(await readFile(path.join(web, "lib/lessons.ts"), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const exported = {}
+  vm.runInNewContext(metadata, { exports: exported }, { filename: "lesson-metadata.cjs" })
+  const websiteQuestions = Array.from(exported.GATE_QUESTIONS, (question) => [Number(question.id.slice(1)), `**${question.id}. ${question.title}${question.title.endsWith("?") ? "" : "."}** ${question.body}`])
+  assert.deepEqual(websiteQuestions, questions[0].map(([number, text]) => [number, text.replaceAll("`", "")]))
+  assert.deepEqual(Array.from(exported.GATE_QUESTIONS).filter((question) => question.blocker).map((question) => Number(question.id.slice(1))), [1, 2, 6, 8, 9, 14])
+  assert.equal(exported.LESSON_RESOURCE_RELEASE.date, "2026-11-30")
+  const references = (await markdownFiles(path.join(root, ".claude/skills/swift-canon/references"))).map((file) => path.basename(file)).sort()
+  assert.deepEqual(Array.from(exported.CANON_REFERENCES, (reference) => reference.file).sort(), references)
+  const exhibits = (await readFile(path.join(root, ".claude/skills/swift-canon/references/anti-patterns.md"))).toString("utf8")
+  assert.deepEqual(Array.from(exported.EXHIBITS, (exhibit) => exhibit.id), [...exhibits.matchAll(/^## Exhibit (\d+)(?: —|:)/gm)].map((match) => match[1]))
+})

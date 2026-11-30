@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import { ArrowRight, Download, ExternalLink } from "lucide-react"
 import { LessonsShell } from "@/components/lessons-shell"
 import { StatusDot } from "@/components/status-dot"
-import { KIND_LABEL, LESSONS, LESSON_PACK } from "@/lib/lessons"
+import { KIND_LABEL, LESSONS, LESSON_PACK, LESSON_DOWNLOADS, LESSON_RESOURCE_RELEASE } from "@/lib/lessons"
 
 export const metadata: Metadata = {
   title: "Lessons — Andromeda",
@@ -30,7 +30,13 @@ export default function LessonsIndexPage() {
           native UI craft, and how to drive the UI from tests and agents. Git is the source
           of truth. This page is a projection. Lessons change in the same PR as the skill.
         </p>
+        <p className="mt-4 font-mono text-xs text-primary">
+          Resources updated <time dateTime={LESSON_RESOURCE_RELEASE.date}>{LESSON_RESOURCE_RELEASE.label}</time>
+        </p>
         <div className="mt-6 flex flex-wrap items-center gap-4">
+          <a href={LESSON_DOWNLOADS.engineeringKit.href} download={LESSON_DOWNLOADS.engineeringKit.filename} className={`inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 ${LINK_FOCUS}`}>
+            <Download aria-hidden="true" className="h-4 w-4" /> Download complete kit
+          </a>
           <Link href="#pack" className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-medium hover:border-primary/50 hover:text-primary ${LINK_FOCUS}`}>
             <Download aria-hidden="true" className="h-4 w-4" />
             Browse download pack
@@ -91,9 +97,10 @@ export default function LessonsIndexPage() {
         <p className="font-mono text-xs uppercase tracking-[0.3em] text-primary">Take the craft with you</p>
         <h2 id="pack-heading" className="mt-3 font-serif text-3xl tracking-tight">Download pack</h2>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          ZIPs are installable skill trees, not renamed markdown files. Unzip them into your
-          agent&rsquo;s skills directory. Markdown copies are for reading; the PR template belongs
-          in <code className="break-all font-mono text-foreground">.github/</code>. Start with the README for placement and usage.
+          Skill ZIPs contain complete installable trees, not renamed Markdown. The dated kit adds
+          the project canon, all 15 review questions, best practices, UI notes and the PR template.
+          Markdown copies are for reading; the template belongs in
+          <code className="break-all font-mono text-foreground"> .github/</code>. Start with the README for placement and usage.
         </p>
         <p className="mt-4 rounded-xl border border-partial/30 bg-partial/5 p-4 text-sm leading-relaxed text-muted-foreground">
           <span className="font-mono text-xs uppercase tracking-wider text-partial">Caveat</span>{" "}
@@ -106,7 +113,7 @@ export default function LessonsIndexPage() {
               <div className="min-w-0">
                 <p className="break-all font-mono text-sm">{file.label}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {file.filename?.endsWith(".zip") ? "ZIP · Installable skill tree" : file.filename?.endsWith(".mmd") ? "Mermaid · Editable diagram source" : "Markdown · Readable resource"}
+                  {file.filename?.endsWith(".zip") ? "ZIP · Complete canonical files" : file.filename?.endsWith(".mmd") ? "Mermaid · Editable diagram source" : "Markdown · Readable resource"}
                 </p>
               </div>
               <a href={file.href} download={file.filename} aria-label={`Download ${file.filename}`} className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:border-primary/50 hover:text-primary ${LINK_FOCUS}`}>
