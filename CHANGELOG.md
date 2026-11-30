@@ -2,6 +2,13 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-11-30 — Deploy-safe lesson downloads and honest presentation
+
+- Lesson skills now download as complete, deterministic ZIPs shipped inside the web deployment; Markdown resources and the current PR template retain accurate filenames.
+- Preserved all nine lesson pages and the native UI design resource, with responsive catalog/navigation, keyboard skip access, and light/dark review evidence.
+- Public skill exports replace local checkout/proof examples with explicit placeholders without dropping reference members.
+- Status copy remains conservative and activity examples are visibly disconnected demos. This update does not claim new runtime pillars are shipped.
+
 ## 2026-10-14 — Every Swift colour on the design tokens (BIN-271 wave 2)
 
 ### Added

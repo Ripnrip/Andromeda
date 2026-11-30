@@ -28,6 +28,24 @@ export const KIND_LABEL: Record<LessonKind, string> = {
   "case-study": "Case study",
 }
 
+// One download contract for the catalog, lesson actions, and shipped pack.
+export const LESSON_DOWNLOADS = {
+  reviewGate: { label: "swift-review-gate.zip", href: "/api/lessons/download?artifact=swift-review-gate", filename: "swift-review-gate.zip" },
+  swiftCanon: { label: "swift-canon.zip", href: "/api/lessons/download?artifact=swift-canon", filename: "swift-canon.zip" },
+  antiPatterns: { label: "anti-patterns.md", href: "/lessons/pack/anti-patterns.md", filename: "anti-patterns.md" },
+  prTemplate: { label: "PULL_REQUEST_TEMPLATE.md", href: "/api/lessons/download?artifact=PR%20template", filename: "PULL_REQUEST_TEMPLATE.md" },
+  appControl: { label: "app-control.md", href: "/api/lessons/download?artifact=app-control", filename: "app-control.md" },
+  uiDesign: { label: "swift-ui-design-resource.md", href: "/lessons/pack/swift-ui-design-resource.md", filename: "swift-ui-design-resource.md" },
+  diagrams: { label: "sequence-diagram.mmd", href: "/lessons/pack/sequence-diagram.mmd", filename: "sequence-diagram.mmd" },
+} satisfies Record<string, LessonDownload>
+
+export const LESSON_PACK: LessonDownload[] = [
+  ...Object.values(LESSON_DOWNLOADS),
+  { label: "swift-review-gate.md", href: "/lessons/pack/swift-review-gate.md", filename: "swift-review-gate.md" },
+  { label: "swift-canon.md", href: "/lessons/pack/swift-canon.md", filename: "swift-canon.md" },
+  { label: "README.md", href: "/lessons/pack/README.md", filename: "README.md" },
+]
+
 export const LESSONS: Lesson[] = [
   {
     slug: "review-gate",
@@ -39,7 +57,7 @@ export const LESSONS: Lesson[] = [
     status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/tree/main/.claude/skills/swift-review-gate",
     downloads: [
-      { label: "SKILL.md", href: "/api/lessons/download?artifact=swift-review-gate", filename: "swift-review-gate.tar" },
+      LESSON_DOWNLOADS.reviewGate,
     ],
   },
   {
@@ -52,7 +70,7 @@ export const LESSONS: Lesson[] = [
     status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/tree/main/.claude/skills/swift-canon",
     downloads: [
-      { label: "SKILL.md", href: "/api/lessons/download?artifact=swift-canon", filename: "swift-canon.tar" },
+      LESSON_DOWNLOADS.swiftCanon,
     ],
   },
   {
@@ -66,11 +84,7 @@ export const LESSONS: Lesson[] = [
     github:
       "https://github.com/Ripnrip/Andromeda/blob/main/.claude/skills/swift-canon/references/anti-patterns.md",
     downloads: [
-      {
-        label: "anti-patterns.md",
-        href: "/api/lessons/download?artifact=swift-canon",
-        filename: "swift-canon.tar",
-      },
+      LESSON_DOWNLOADS.antiPatterns,
     ],
   },
   {
@@ -83,11 +97,7 @@ export const LESSONS: Lesson[] = [
     status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/blob/main/.github/PULL_REQUEST_TEMPLATE.md",
     downloads: [
-      {
-        label: "PULL_REQUEST_TEMPLATE.md",
-        href: "/api/lessons/download?artifact=PR%20template",
-        filename: "pull-request-template.md",
-      },
+      LESSON_DOWNLOADS.prTemplate,
     ],
   },
   {
@@ -111,7 +121,7 @@ export const LESSONS: Lesson[] = [
     status: "partial",
     github: "https://github.com/Ripnrip/Andromeda/blob/main/docs/APP-CONTROL-HUD.md",
     downloads: [
-      { label: "app-control.md", href: "/lessons/pack/app-control.md", filename: "app-control.md" },
+      LESSON_DOWNLOADS.appControl,
     ],
   },
   {
@@ -124,11 +134,7 @@ export const LESSONS: Lesson[] = [
     status: "shipped",
     github: "https://github.com/Ripnrip/Andromeda/blob/main/docs/SWIFT-UI-DESIGN-RESOURCE.md",
     downloads: [
-      {
-        label: "swift-ui-design-resource.md",
-        href: "/lessons/pack/swift-ui-design-resource.md",
-        filename: "swift-ui-design-resource.md",
-      },
+      LESSON_DOWNLOADS.uiDesign,
     ],
   },
   {
@@ -156,15 +162,12 @@ export const LESSONS: Lesson[] = [
     kind: "diagram",
     status: "shipped",
     downloads: [
-      {
-        label: "sequence-diagram.mmd",
-        href: "/lessons/pack/sequence-diagram.mmd",
-        filename: "sequence-diagram.mmd",
-      },
+      LESSON_DOWNLOADS.diagrams,
     ],
   },
 ]
 
+/** Look up only catalogued lesson slugs; unknown routes remain not found. */
 export function lessonBySlug(slug: string): Lesson | undefined {
   return LESSONS.find((l) => l.slug === slug)
 }

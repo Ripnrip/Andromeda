@@ -1,0 +1,15 @@
+flowchart TD
+    A[Lesson download button] --> B[GET /api/lessons/download]
+    B --> C{Own-key artifact allowlist}
+    C -->|Unknown or prototype key| D[404 unknown artifact<br/>No filesystem read]
+    C -->|Fixed ZIP or Markdown artifact| E[Read traced build-local bundle]
+    E -->|Bytes available| F[200 attachment<br/>Exact bytes, MIME and length<br/>Cache and nosniff headers]
+    E -->|ENOENT| G[404 missing build artifact]
+    E -->|Other read failure| H[500 download unavailable]
+    D --> I[Fixed payload-free decision event]
+    F --> I
+    G --> I
+    H --> I
+    J[Canonical public skill and template sources] --> K[Deterministic Swift bundle builder]
+    K --> L[Identical API and static ZIP copies]
+    L -.Included by output tracing.-> E

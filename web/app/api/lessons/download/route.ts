@@ -1,88 +1,90 @@
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
-import { stat } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { NextResponse } from "next/server"
 
-const execFileAsync = promisify(execFile)
+export const runtime = "nodejs"
 
-// Repo root = web/../ (the Next app lives at <repo>/web).
-const REPO_ROOT = path.resolve(process.cwd(), "..")
-
-// Allow-listed artifacts only — this route reads the repo, so the
-// parameter is never interpolated into a path freely.
-const ARTIFACTS: Record<string, { repoPath: string; tarName: string }> = {
+// Fixed build artifacts are traced into the deployment; no repository-parent reads
+// or runtime archive subprocesses are needed by this public download endpoint.
+const BUNDLES = path.join(process.cwd(), "app/api/lessons/download/bundles")
+const ARTIFACTS = {
   "swift-review-gate": {
-    repoPath: ".claude/skills/swift-review-gate",
-    tarName: "swift-review-gate.tar",
+    file: "swift-review-gate.zip",
+    type: "application/zip",
+    filename: "swift-review-gate.zip",
   },
   "swift-canon": {
-    repoPath: ".claude/skills/swift-canon",
-    tarName: "swift-canon.tar",
+    file: "swift-canon.zip",
+    type: "application/zip",
+    filename: "swift-canon.zip",
   },
   "PR template": {
-    repoPath: ".github/PULL_REQUEST_TEMPLATE.md",
-    tarName: "pull-request-template.md",
+    file: "PULL_REQUEST_TEMPLATE.md",
+    type: "text/markdown; charset=utf-8",
+    filename: "PULL_REQUEST_TEMPLATE.md",
   },
   "app-control": {
-    repoPath: "docs/app-control",
-    tarName: "app-control.tar",
+    file: "app-control.md",
+    type: "text/markdown; charset=utf-8",
+    filename: "app-control.md",
   },
+} as const
+
+type ArtifactName = keyof typeof ARTIFACTS
+
+type DownloadEvent = "rejected" | "served" | "missing" | "failed"
+const EVENTS = {
+  rejected: { glyph: "🚫", name: "lessons.download.rejected", summary: "Unknown artifact rejected." },
+  served: { glyph: "📦", name: "lessons.download.served", summary: "Published artifact served." },
+  missing: { glyph: "⚠️", name: "lessons.download.missing", summary: "Published artifact is missing from this build." },
+  failed: { glyph: "❌", name: "lessons.download.failed", summary: "Published artifact could not be read." },
+} satisfies Record<DownloadEvent, { glyph: string; name: string; summary: string }>
+
+/** Emits only fixed decision metadata, never request values, paths or error objects. */
+function record(event: DownloadEvent) {
+  const metadata = EVENTS[event]
+  const message = `${metadata.glyph} ${metadata.name}: ${metadata.summary}`
+  if (event === "failed") console.error(message)
+  else if (event === "missing") console.warn(message)
+  else console.info(message)
 }
 
+/** Checks own membership so prototype keys cannot select an arbitrary artifact. */
+function isArtifactName(name: string): name is ArtifactName {
+  return Object.hasOwn(ARTIFACTS, name)
+}
+
+/** Serves one fixed deploy-local bundle, preserving bytes and safe response metadata. */
 export async function GET(request: Request) {
-  const url = new URL(request.url)
-  const name = url.searchParams.get("artifact") ?? ""
-  const artifact = ARTIFACTS[name]
-  if (!artifact) {
+  const name = new URL(request.url).searchParams.get("artifact") ?? ""
+  if (!isArtifactName(name)) {
+    record("rejected")
     return NextResponse.json(
       { error: "unknown artifact", available: Object.keys(ARTIFACTS) },
       { status: 404 },
     )
   }
 
-  const absolute = path.join(REPO_ROOT, artifact.repoPath)
-  // Containment: the resolved path must stay inside the repo.
-  if (!absolute.startsWith(REPO_ROOT + path.sep)) {
-    return NextResponse.json({ error: "invalid path" }, { status: 400 })
-  }
-
+  const artifact = ARTIFACTS[name]
   try {
-    await stat(absolute)
-  } catch {
-    return NextResponse.json(
-      { error: `artifact not present in this build: ${artifact.repoPath}` },
-      { status: 404 },
-    )
-  }
-
-  const repoRel = path.relative(REPO_ROOT, absolute)
-  try {
-    // encoding: 'buffer' keeps the tar bytes binary — string stdout would
-    // UTF-8-corrupt them (caught by round-trip `tar -tf` in verification).
-    const { stdout } = await execFileAsync(
-      "tar",
-      ["-cf", "-", repoRel],
-      {
-        cwd: REPO_ROOT,
-        maxBuffer: 64 * 1024 * 1024,
-        encoding: "buffer",
-      },
-    )
-    const bytes = new Uint8Array(stdout)
-    return new NextResponse(bytes, {
+    const bytes = await readFile(path.join(BUNDLES, artifact.file))
+    record("served")
+    return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
-        "Content-Type": "application/x-tar",
-        "Content-Disposition": `attachment; filename="${artifact.tarName}"`,
+        "Content-Type": artifact.type,
+        "Content-Disposition": `attachment; filename="${artifact.filename}"`,
         "Content-Length": String(bytes.byteLength),
-        "Cache-Control": "no-store",
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
       },
     })
-  } catch (err) {
+  } catch (error) {
+    const missing = error instanceof Error && "code" in error && error.code === "ENOENT"
+    record(missing ? "missing" : "failed")
     return NextResponse.json(
-      { error: "bundle failed", detail: String(err) },
-      { status: 500 },
+      { error: missing ? "artifact not present in this build" : "download unavailable" },
+      { status: missing ? 404 : 500 },
     )
   }
 }
