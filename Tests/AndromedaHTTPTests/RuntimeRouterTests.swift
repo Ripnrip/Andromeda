@@ -1,6 +1,5 @@
 import AndromedaDomain
 import AndromedaHTTP
-import AndromedaJournal
 import AndromedaMemory
 import Foundation
 import Hummingbird
@@ -10,147 +9,74 @@ import Testing
 
 @Suite("AndromedaHTTP.RuntimeRouter")
 struct RuntimeRouterTests {
-    @Test("remember and recall round-trip through HTTP")
-    func rememberAndRecallRoundTrip() async throws {
-        let directory = try makeTemporaryDirectory()
-        let journal = try JSONLineEventJournal(fileURL: directory.appending(path: "journal.jsonl"))
-        let store = try SQLiteMemoryOperationalStore(databaseURL: directory.appending(path: "memories.sqlite3"))
-        let runtime = MemoryRuntime(
-            journal: journal,
-            operationalStore: store,
-            clock: FixedClock(date: Date(timeIntervalSince1970: 1_722_000_000)),
-            uuidProvider: DeterministicUUIDProvider(
-                values: [
-                    UUID(uuidString: "77777777-7777-7777-7777-777777777771")!,
-                    UUID(uuidString: "77777777-7777-7777-7777-777777777772")!,
-                    UUID(uuidString: "77777777-7777-7777-7777-777777777773")!,
-                ]
-            )
+    /// The old raw HTTP round-trip is intentionally retired: even an apparent bearer and forged scope
+    /// must receive 410 without decoding content, appending a journal event or fetching private records.
+    /// The fixture has no installed identity and must never be described as installed acceptance.
+    @Test("legacy direct remember and recall routes are disabled")
+    func directMemoryRoutesAreDisabled() async throws {
+        let fixture = try MemoryAuthFixture()
+        let app = Self.makeApp(runtime: fixture.runtime)
+        let forged = RememberIntent(
+            scope: EventScope(projectID: MemoryMCPToolServer.sharedProjectID),
+            source: .init(subsystem: "fixture", actor: "forged-agent", label: "fixture"),
+            content: "Synthetic forged write.", kind: .note, privacyLevel: .project,
+            idempotencyKey: "fixture-key"
         )
-        let app = Application(
-            router: RuntimeRouter(
-                healthProvider: StaticHealthProvider(
-                    status: RuntimeHealthStatus(
-                        status: "healthy",
-                        service: "Andromeda Runtime",
-                        version: "0.3.0-runtime-v2-m2",
-                        journal: "jsonl"
-                    )
-                ),
-                memoryRuntime: runtime
-            ).build()
-        )
-
-        let remember = RememberIntent(
-            scope: EventScope(
-                projectID: ProjectID(rawValue: UUID(uuidString: "88888888-8888-8888-8888-888888888888")!),
-                sessionID: SessionID(rawValue: UUID(uuidString: "99999999-9999-9999-9999-999999999999")!)
-            ),
-            source: MemorySource(subsystem: "tests", actor: "http", label: "route"),
-            content: "Memory recall should round-trip through the HTTP layer.",
-            kind: .workflow,
-            privacyLevel: .project,
-            tags: ["HTTP", "Memory"],
-            metadata: ["route": "remember"],
-            idempotencyKey: "http-remember-1"
-        )
-
+        let body = try JSONEncoder().encode(forged)
         try await app.test(.router) { client in
-            let rememberData = try JSONEncoder().encode(remember)
-            try await client.execute(
-                uri: "/v1/memory/remember",
-                method: .post,
-                headers: [.contentType: "application/json"],
-                body: ByteBuffer(data: rememberData)
-            ) { response in
-                #expect(response.status == .ok)
-                let payload = try JSONDecoder().decode(
-                    MemoryRememberResponse.self,
-                    from: Data(response.body.readableBytesView)
-                )
-                #expect(payload.retryStatus == .none)
-                #expect(payload.sinkReceipts.contains(where: { $0.sinkID == "memory.operational.sqlite" }))
+            for path in ["/v1/memory/remember", "/v1/memory/recall"] {
+                try await client.execute(
+                    uri: path, method: .post,
+                    headers: [.contentType: "application/json", .authorization: "Bearer fixture-token"],
+                    body: ByteBuffer(data: body)
+                ) { response in
+                    #expect(response.status == .gone)
+                    #expect(String(buffer: response.body).contains("memory_route_retired"))
+                    #expect(!String(buffer: response.body).contains("forged-agent"))
+                }
             }
-
-            let recall = RecallRequest(
-                query: "round-trip HTTP memory",
-                scope: EventScope(projectID: remember.scope.projectID),
-                privacyCeiling: .project,
-                resultLimit: 5
-            )
-            let recallData = try JSONEncoder().encode(recall)
-            try await client.execute(
-                uri: "/v1/memory/recall",
-                method: .post,
-                headers: [.contentType: "application/json"],
-                body: ByteBuffer(data: recallData)
-            ) { response in
-                #expect(response.status == .ok)
-                let payload = try JSONDecoder().decode(
-                    MemoryRecallResponse.self,
-                    from: Data(response.body.readableBytesView)
-                )
-                #expect(payload.records.count == 1)
-                #expect(payload.records.first?.record.summary.contains("Memory recall should round-trip") == true)
+            try await client.execute(uri: "/v1/memories?projectID=fixture", method: .get) { response in
+                #expect(response.status == .gone)
             }
         }
+        #expect(await fixture.store.recordCount() == 0)
+        #expect(try await fixture.journal.replay(after: nil).isEmpty)
     }
 
-    @Test("invalid remember content returns a typed bad request")
-    func invalidRememberReturnsBadRequest() async throws {
-        let directory = try makeTemporaryDirectory()
-        let journal = try JSONLineEventJournal(fileURL: directory.appending(path: "journal.jsonl"))
-        let store = try SQLiteMemoryOperationalStore(databaseURL: directory.appending(path: "memories.sqlite3"))
-        let runtime = MemoryRuntime(journal: journal, operationalStore: store)
-        let app = Application(
-            router: RuntimeRouter(
-                healthProvider: StaticHealthProvider(
-                    status: RuntimeHealthStatus(
-                        status: "healthy",
-                        service: "Andromeda Runtime",
-                        version: "0.3.0-runtime-v2-m2",
-                        journal: "jsonl"
-                    )
-                ),
-                memoryRuntime: runtime
-            ).build()
-        )
-
-        let request = RememberIntent(
-            scope: EventScope(projectID: ProjectID(rawValue: UUID(uuidString: "10101010-1010-1010-1010-101010101010")!)),
-            source: MemorySource(subsystem: "tests", actor: "http", label: "invalid"),
-            content: "   ",
-            kind: .note,
-            privacyLevel: .project,
-            idempotencyKey: "bad-request"
-        )
-
-        try await app.test(.router) { client in
-            let body = try JSONEncoder().encode(request)
-            try await client.execute(
-                uri: "/v1/memory/remember",
-                method: .post,
-                headers: [.contentType: "application/json"],
-                body: ByteBuffer(data: body)
-            ) { response in
-                #expect(response.status == .badRequest)
-                let payload = String(buffer: response.body)
-                #expect(payload.contains("Memory content must not be empty"))
+    /// Malformed payloads used to enter decoder/raw-error bridges. Retirement now occurs before decoding,
+    /// so synthetic markers cannot be reflected and no invalid-content fixture can reach persistence.
+    @Test("retired routes do not decode or reflect hostile diagnostic markers")
+    func retiredRoutesRejectWithoutReflection() async throws {
+        let fixture = try MemoryAuthFixture(failReads: true)
+        try await Self.makeApp(runtime: fixture.runtime).test(.router) { client in
+            for path in ["/v1/memory/remember", "/v1/memory/recall"] {
+                try await client.execute(
+                    uri: path, method: .post, headers: [.contentType: "application/json"],
+                    body: ByteBuffer(string: "{malformed-\(MemoryAuthFixture.marker)")
+                ) { response in
+                    #expect(response.status == .gone)
+                    #expect(!String(buffer: response.body).contains(MemoryAuthFixture.marker))
+                }
+            }
+            // Health remains available without authenticating, and does not touch the failing memory store.
+            try await client.execute(uri: "/health", method: .get) { response in
+                #expect(response.status == .ok)
+                #expect(String(buffer: response.body).contains("healthy"))
             }
         }
+        #expect(await fixture.store.recordCount() == 0)
+        #expect(try await fixture.journal.replay(after: nil).isEmpty)
     }
 
-    private func makeTemporaryDirectory() throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
+    /// Constructs only the router under test; no listener, keychain, default store or service is started.
+    private static func makeApp(runtime: MemoryRuntime) -> Application<RouterResponder<BasicRequestContext>> {
+        Application(router: RuntimeRouter(healthProvider: StaticHealthProvider(), memoryRuntime: runtime).build())
     }
 }
 
 private struct StaticHealthProvider: HealthStatusProviding {
-    let status: RuntimeHealthStatus
-
+    /// Returns a constant payload independent of memory-store reachability.
     func healthStatus() async -> RuntimeHealthStatus {
-        status
+        RuntimeHealthStatus(status: "healthy", service: "Fixture runtime", version: "fixture", journal: "fixture")
     }
 }

@@ -3,15 +3,17 @@ import Foundation
 import HTTPTypes
 import Hummingbird
 
-/// Bearer-token gate for the VM-facing MCP endpoint. The token authenticates
-/// the *VM to Andromeda*; upstream GitHub/Slack tokens never leave the host.
+/// Bearer-token gate for one endpoint authority. Possession of a shared token
+/// does not distinguish agents; memory identity is configured at composition.
 public struct MCPBearerAuth: Sendable {
     public let token: String
 
+    /// Preserves the existing bearer format without deriving any identity from caller arguments.
     public init(token: String) {
         self.token = token
     }
 
+    /// Rejects an absent configured credential before dispatching any capability.
     func isAuthorized(_ request: Request) -> Bool {
         guard !token.isEmpty else { return false }
         return request.headers[.authorization] == "Bearer \(token)"
@@ -29,6 +31,7 @@ public struct MCPRoute: Sendable {
     private let serverName: String
     private let serverVersion: String
 
+    /// Injects the authenticated capability router; memory authority remains server configured.
     public init(
         broker: any MCPToolServing,
         auth: MCPBearerAuth,
@@ -41,6 +44,7 @@ public struct MCPRoute: Sendable {
         self.serverVersion = serverVersion
     }
 
+    /// Authenticates before collecting a bounded body and never returns decoding/backend diagnostic text.
     public func register(on router: Router<BasicRequestContext>) {
         let broker = self.broker
         let auth = self.auth
@@ -52,8 +56,16 @@ public struct MCPRoute: Sendable {
                 return Self.unauthorized()
             }
 
-            let body = try? await request.body.collect(upTo: 4 * 1024 * 1024)
-            let data = body.map { Data($0.readableBytesView) } ?? Data()
+            let data: Data
+            do {
+                try Task.checkCancellation()
+                let body = try await request.body.collect(upTo: 4 * 1024 * 1024)
+                data = Data(body.readableBytesView)
+            } catch is CancellationError {
+                return Self.rpcResponse(.failure(id: .null, code: -32603, message: "Request cancelled"))
+            } catch {
+                return Self.rpcResponse(.failure(id: .null, code: -32600, message: "Request body unavailable or too large"))
+            }
 
             switch Self.decodePayload(data) {
             case let .success(payload):
@@ -72,18 +84,18 @@ public struct MCPRoute: Sendable {
                     JSONRPCMessage.failure(
                         id: id,
                         code: -32600,
-                        message: "Invalid request: \(evidence)"
+                        message: "Invalid request: \(evidence.rawValue)"
                     )
                 )
             }
         }
     }
 
-    /// Syntax failures stay `-32700`. Valid JSON that is not an envelope
-    /// answers `-32600` with the coding path, so the client can fix the frame.
-    /// A detectable id (number or string) is salvaged and echoed — the spec
-    /// requires it for correlation, or the caller leaves the request pending.
+    /// Distinguishes syntax from envelope failure while exposing only finite diagnostic evidence.
+    /// A legal request ID is echoed for protocol correlation, never included in diagnostic prose.
     private static func decodePayload(_ data: Data) -> PayloadDecode {
+        // This syntax-only probe intentionally classifies any JSON parser failure identically;
+        // it is not optional-field decoding and no diagnostic is rendered externally.
         guard (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) != nil else {
             return .parse
         }
@@ -92,7 +104,7 @@ public struct MCPRoute: Sendable {
         } catch let error as DecodingError {
             return .invalid(error.brief, id: Self.salvageID(from: data))
         } catch {
-            return .invalid("invalid request", id: Self.salvageID(from: data))
+            return .invalid(.invalidEnvelope, id: Self.salvageID(from: data))
         }
     }
 
@@ -123,6 +135,7 @@ public struct MCPRoute: Sendable {
         return salvage.id ?? .null
     }
 
+    /// Limits batch work and stops scheduling capabilities when the request task is cancelled.
     private static func dispatch(
         _ payload: MCPPayload,
         broker: any MCPToolServing,
@@ -138,6 +151,9 @@ public struct MCPRoute: Sendable {
                 let message = await Self.handle(envelope, broker: broker, serverName: serverName, serverVersion: serverVersion)
                 return Self.rpcResponse(message)
             case let .batch(envelopes):
+                guard !envelopes.isEmpty, envelopes.count <= 32 else {
+                    return Self.rpcResponse(.failure(id: .null, code: -32600, message: "Invalid batch size"))
+                }
                 let withIDs = envelopes.filter { $0.id != nil }
                 if withIDs.isEmpty {
                     return Response(status: .accepted)
@@ -152,6 +168,7 @@ public struct MCPRoute: Sendable {
 
     // MARK: - Method handling
 
+    /// Routes authenticated MCP methods without reflecting unknown method/tool names or invalid values.
     private static func handle(
         _ envelope: JSONRPCEnvelope,
         broker: any MCPToolServing,
@@ -159,6 +176,9 @@ public struct MCPRoute: Sendable {
         serverVersion: String
     ) async -> JSONRPCMessage {
         let id = envelope.id.flatMap { $0 } ?? JSONValue.null
+        guard !Task.isCancelled else {
+            return .failure(id: id, code: -32603, message: "Request cancelled")
+        }
         switch envelope.method {
         case "initialize":
             // We answer with the newest version we support; clients that
@@ -184,9 +204,16 @@ public struct MCPRoute: Sendable {
             return .success(id: id, result: .object(["tools": .array(tools)]))
         case "tools/call":
             guard let params = envelope.params?.objectValue,
-                  let name = params["name"]?.stringValue
+                  let name = params["name"]?.stringValue, !name.isEmpty, name.utf8.count <= 128
             else {
                 return .failure(id: id, code: -32602, message: "Invalid params: 'name' is required.")
+            }
+            if let rawArguments = params["arguments"], rawArguments.objectValue == nil {
+                return .failure(id: id, code: -32602, message: "Invalid params: arguments must be an object")
+            }
+            let knownTools = await broker.listTools()
+            guard knownTools.contains(where: { $0.name == name }) || name == MemoryMCPToolServer.inferWriteTool else {
+                return .failure(id: id, code: -32602, message: "Unknown capability")
             }
             let arguments = params["arguments"]?.objectValue ?? [:]
             let result = await broker.callTool(name: name, arguments: arguments)
@@ -201,24 +228,28 @@ public struct MCPRoute: Sendable {
                 // Notifications with an id are unusual but legal to answer.
                 return .success(id: id, result: .object([:]))
             }
-            return .failure(id: id, code: -32601, message: "Method not found: \(envelope.method)")
+            return .failure(id: id, code: -32601, message: "Method not found")
         }
     }
 
     // MARK: - Responses
 
+    /// Encodes one JSON-RPC reply with the existing transport status contract.
     private static func rpcResponse(_ message: JSONRPCMessage) -> Response {
         encode(message, status: .ok)
     }
 
+    /// Encodes a bounded batch of JSON-RPC replies.
     private static func rpcBatchResponse(_ messages: [JSONRPCMessage]) -> Response {
         encode(messages, status: .ok)
     }
 
+    /// Returns fixed authentication evidence without inspecting the request payload.
     private static func unauthorized() -> Response {
         encode(["error": "unauthorized: valid bearer token required"], status: .unauthorized)
     }
 
+    /// Uses Codable and a fixed empty-object fallback; encoder diagnostics never cross the wire.
     private static func encode(_ value: some Encodable, status: HTTPResponse.Status) -> Response {
         let data = (try? JSONEncoder().encode(value)) ?? Data("{}".utf8)
         var headers = HTTPFields()
@@ -232,25 +263,21 @@ public struct MCPRoute: Sendable {
 private enum PayloadDecode {
     case success(MCPPayload)
     case parse
-    case invalid(String, id: JSONValue)
+    case invalid(EnvelopeFailure, id: JSONValue)
+}
+
+/// Deliberately excludes arbitrary coding paths, debug descriptions and malformed input values.
+private enum EnvelopeFailure: String {
+    case missingMethod = "missing method"
+    case invalidEnvelope = "invalid envelope"
 }
 
 private extension DecodingError {
-    /// Coding path a client can fix, instead of an opaque parse error.
-    var brief: String {
-        func path(_ context: Context) -> String {
-            let joined = context.codingPath.map(\.stringValue).joined(separator: ".")
-            return joined.isEmpty ? "root" : joined
-        }
+    /// Returns finite schema evidence only; even dataCorrupted diagnostics can contain caller payloads.
+    var brief: EnvelopeFailure {
         switch self {
-        case .keyNotFound(let key, let context):
-            return "missing key '\(key.stringValue)' at \(path(context))"
-        case .valueNotFound(_, let context):
-            return "unexpected null at \(path(context))"
-        case .typeMismatch(_, let context), .dataCorrupted(let context):
-            return "\(localizedDescription) at \(path(context))"
-        @unknown default:
-            return localizedDescription
+        case .keyNotFound(let key, _) where key.stringValue == "method": return .missingMethod
+        default: return .invalidEnvelope
         }
     }
 }

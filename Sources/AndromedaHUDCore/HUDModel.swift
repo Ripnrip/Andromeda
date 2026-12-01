@@ -77,70 +77,24 @@ public enum HUDCommand: Equatable, Sendable {
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
 
-        // Canonical Andromida verbs (BIN-247) — prefer before dotted shims.
-        if HUDCapabilityID.memoryRetain.matchesExactOrSpaced(lower)
-            || lower.hasPrefix("retain ") || lower == "retain"
-        {
-            let prefix = lower.hasPrefix(HUDCapabilityID.memoryRetain.rawValue)
-                ? HUDCapabilityID.memoryRetain.rawValue
-                : "retain"
-            let rest = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            return .retain(narrative: rest)
-        }
-        if HUDCapabilityID.memoryForget.matchesExactOrSpaced(lower)
-            || lower.hasPrefix("forget ") || lower == "forget"
-        {
-            let prefix = lower.hasPrefix(HUDCapabilityID.memoryForget.rawValue)
-                ? HUDCapabilityID.memoryForget.rawValue
-                : "forget"
-            let rest = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            return .forget(target: rest)
-        }
-        if lower == HUDCapabilityID.memoryHealth.rawValue || lower == "health" {
-            return .health
-        }
-        if HUDCapabilityID.memoryRecall.matchesExactOrSpaced(lower) {
-            return .recall(query: HUDCapabilityID.memoryRecall.argument(from: trimmed))
-        }
-
-        if lower.hasPrefix("store ") || lower == "store" {
-            let rest = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-            return .store(narrative: rest)
-        }
-        if HUDCapabilityID.journal.matchesExactOrSpaced(lower)
-            || lower.hasPrefix("journal ") || lower == "journal"
-        {
-            let prefix = lower.hasPrefix(HUDCapabilityID.journal.rawValue)
-                ? HUDCapabilityID.journal.rawValue
-                : "journal"
-            let rest = String(trimmed.dropFirst(prefix.count))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return .journal(body: rest)
-        }
-        if HUDCapabilityID.sessionDump.matchesExactOrSpaced(lower)
-            || lower.hasPrefix("session dump ") || lower == "session dump"
-            || lower.hasPrefix("sessiondump ") || lower == "sessiondump"
-        {
-            let prefix: String
-            if lower.hasPrefix(HUDCapabilityID.sessionDump.rawValue) {
-                prefix = HUDCapabilityID.sessionDump.rawValue
-            } else if lower.hasPrefix("session dump") {
-                prefix = "session dump"
-            } else {
-                prefix = "sessiondump"
+        // Resolve memory commands at the real dispatcher, not a parallel substring parser.
+        if let memory = MemoryClientCommand(trimmed) {
+            switch memory.verb {
+            case .recall: return .recall(query: memory.argument)
+            case .forget: return .forget(target: memory.argument)
+            case .health: return memory.argument.isEmpty ? .health : nil
+            case .retain:
+                guard let semantics = MemoryClientWriteSemantics(capabilityID: memory.capabilityID) else { return nil }
+                switch semantics.kind {
+                case .journal: return .journal(body: memory.argument)
+                case .sessionDump: return .sessionDump(body: memory.argument)
+                case .inferAliasDeprecated: return .inferWrite(thought: memory.argument)
+                case .episodic:
+                    return semantics.provenance == MemoryVerb.retain.rawValue
+                        ? .retain(narrative: memory.argument) : .store(narrative: memory.argument)
+                case .forgetTombstone: return nil
+                }
             }
-            let rest = String(trimmed.dropFirst(prefix.count))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return .sessionDump(body: rest)
-        }
-        // Prefer `infer.write` over bare `infer` so the capability ID wins.
-        if lower.hasPrefix(HUDCapabilityID.inferWrite.rawValue) {
-            return .inferWrite(thought: HUDCapabilityID.inferWrite.argument(from: trimmed))
-        }
-        if lower.hasPrefix("infer ") || lower == "infer" {
-            let rest = String(trimmed.dropFirst("infer".count))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return .inferWrite(thought: rest)
         }
 
         // project.state create <title>  |  project create <title>
@@ -227,6 +181,12 @@ public enum HUDOutcome: Equatable, Sendable {
     }
 }
 
+/// Complete recall model outcome; status survives even when the compatibility tray has no rows.
+public struct HUDMemoryRecallOutcome: Sendable, Equatable {
+    public let hits: [MemoryHit]
+    public let status: MemoryClientRecallStatus
+}
+
 /// Compact fleet pulse for the HUD chip (headline only — no roster).
 public struct HUDFleetPulse: Equatable, Sendable {
     public var status: FleetHealthStatus
@@ -265,6 +225,7 @@ public struct HUDFleetPulse: Equatable, Sendable {
 public final class HUDModel {
     public var lastOutcome: HUDOutcome = .idle
     public private(set) var isReady: Bool = false
+    public private(set) var lastRecall: HUDMemoryRecallOutcome?
 
     /// Last N submitted queries (shown when field empty + expanded).
     public private(set) var recentQueries: [String] = []
@@ -297,7 +258,12 @@ public final class HUDModel {
     @ObservationIgnored private var container: SwiftDataContainer?
     @ObservationIgnored private var capture: CaptureService?
     @ObservationIgnored private var retrieval: RetrievalService?
+    @ObservationIgnored private var memoryClient: MemoryClientSession?
+    @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
+    @ObservationIgnored private var submitTask: Task<Void, Never>?
+    @ObservationIgnored private var submitTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var submitGate: SubmitFinishGate?
     /// Bumped on each submit / cancel so stale recalls cannot leave `.syncing` forever.
     @ObservationIgnored private var submitGeneration: UInt64 = 0
 
@@ -311,20 +277,26 @@ public final class HUDModel {
     ///     unit/perf tests so SwiftUI appearance does not retain the model via `start()`.
     ///   - recentQueries: When non-`nil`, seeds the in-memory list and skips UserDefaults load
     ///     (snapshot / unit fixtures). Pass `[]` for an empty hermetic slate.
+    ///   - memoryClient: App-owned capability adapter; when supplied, start never opens another store.
+    ///   - now: Clock used only to create journal-family default narratives.
     public init(
         projectSurface: (any ProjectStateSurface)? = nil,
         chainHealthProvider: @escaping ChainHealthProvider = HUDModel.liveChainHealth,
         memorySessionReady: Bool = false,
-        recentQueries: [String]? = nil
+        recentQueries: [String]? = nil,
+        memoryClient: MemoryClientSession? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.projectSurface = projectSurface ?? ProjectStateBridgeFactory.makeStudioBridge()
         self.chainHealthProvider = chainHealthProvider
+        self.memoryClient = memoryClient
+        self.now = now
         if let recentQueries {
             self.recentQueries = Array(recentQueries.prefix(Self.recentQueriesLimit))
         } else {
             self.recentQueries = Self.loadRecentQueries()
         }
-        self.isReady = memorySessionReady
+        self.isReady = memorySessionReady || memoryClient != nil
     }
 
     /// Clears persisted recent queries — call from test setUp/tearDown for hermetic snapshots.
@@ -332,7 +304,28 @@ public final class HUDModel {
         UserDefaults.standard.removeObject(forKey: recentQueriesDefaultsKey)
     }
 
+    /// Composition-only reference to the already-open app authority; never constructs a second store.
+    public var appOwnedMemoryAuthority: SwiftDataContainer? { container }
+
+    /// Attaches the app's existing services and invalidates suspended work from the previous session.
+    public func attachMemoryServices(
+        container: SwiftDataContainer,
+        capture: CaptureService,
+        retrieval: RetrievalService
+    ) {
+        cancelInFlightWork()
+        self.container = container
+        self.capture = capture
+        self.retrieval = retrieval
+        memoryClient = MemoryClientSession(capture: capture, retrieval: retrieval)
+        isReady = true
+        lastRecall = nil
+        lastOutcome = .idle
+    }
+
+    /// Boots only the existing app-owned authority; injected capability sessions perform no disk setup.
     public func start() async {
+        guard !isReady else { return }
         do {
             try Task.checkCancellation()
             let defaultStore = ("~/.multibrain/anima-hot.store" as NSString).expandingTildeInPath
@@ -351,9 +344,11 @@ public final class HUDModel {
             self.retrieval = RetrievalService(
                 container: container,
                 vaultURL: vaultURL,
-                processRunner: LocalProcessRunner(),
                 ripgrepExecutable: "/opt/homebrew/bin/rg"
             )
+            if let capture, let retrieval {
+                memoryClient = MemoryClientSession(capture: capture, retrieval: retrieval)
+            }
             isReady = true
             refreshFleetPulse()
             HUDLogger.core.info("🎉 ✨ HUD MEMORY SESSION AWAKENS")
@@ -363,7 +358,7 @@ public final class HUDModel {
         } catch {
             isReady = false
             lastOutcome = .failed(message: "Memory store unavailable")
-            HUDLogger.core.error("💥 HUD session boot failed: \(error.localizedDescription)")
+            HUDLogger.core.error("memory_session outcome=unavailable")
         }
     }
 
@@ -375,7 +370,9 @@ public final class HUDModel {
         capture = nil
         retrieval = nil
         container = nil
+        memoryClient = nil
         isReady = false
+        lastRecall = nil
         lastOutcome = .idle
         activationFeedback = nil
     }
@@ -389,6 +386,12 @@ public final class HUDModel {
         self.retrieval = retrieval
         if let capture {
             self.capture = capture
+            memoryClient = MemoryClientSession(capture: capture, retrieval: retrieval)
+        } else {
+            memoryClient = MemoryClientSession(
+                store: { _ in throw MemoryClientFailure.notReady },
+                recall: { query in try await retrieval.recallMemory(query) }
+            )
         }
         isReady = true
     }
@@ -400,58 +403,83 @@ public final class HUDModel {
         fleetPulse = HUDFleetPulse.from(report: report)
     }
 
+    /// Owns one submit and one bounded timeout; cancellation never leaves an unowned recall behind.
     public func submitQuery(_ query: String, recordRecent: Bool = true) async {
-        guard let command = HUDCommand.parse(query) else { return }
+        guard query.utf8.count <= 65_536, !Task.isCancelled,
+            let command = HUDCommand.parse(query) else { return }
 
         if recordRecent {
             recordRecentQuery(query)
         }
 
+        cancelInFlightWork()
         submitGeneration &+= 1
         let token = submitGeneration
+        lastRecall = nil
+        activationFeedback = nil
         lastOutcome = .syncing
 
-        let timeout = submitTimeoutNanoseconds
-        // Race work vs timeout via unstructured Tasks + one-shot continuation.
-        // (TaskGroup { @MainActor in } trips Swift 6 region checker.)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let gate = SubmitFinishGate(continuation: continuation)
-
-            Task { @MainActor [weak self] in
-                guard let self else {
+        let timeout = min(30_000_000_000, max(1_000_000, submitTimeoutNanoseconds))
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let gate = SubmitFinishGate(continuation: continuation)
+                submitGate = gate
+                submitTask = Task { @MainActor [weak self] in
+                    guard let self, !Task.isCancelled else {
+                        gate.finish()
+                        return
+                    }
+                    await self.executeCommand(command, token: token)
+                    if self.submitGeneration == token {
+                        self.submitTask = nil
+                        self.submitTimeoutTask?.cancel()
+                        self.submitTimeoutTask = nil
+                        self.submitGate = nil
+                    }
                     gate.finish()
-                    return
                 }
-                await self.executeCommand(command, token: token)
-                gate.finish()
-            }
-
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: timeout)
-                guard let self, self.submitGeneration == token else {
-                    gate.finish()
-                    return
-                }
-                if case .syncing = self.lastOutcome {
+                submitTimeoutTask = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(nanoseconds: timeout) }
+                    catch { return }
+                    guard let self, self.submitGeneration == token else { return }
+                    self.submitTask?.cancel()
+                    self.submitTask = nil
+                    self.submitTimeoutTask = nil
                     self.submitGeneration &+= 1
+                    self.lastRecall = nil
                     self.lastOutcome = .failed(message: "Timed out — try a more specific query")
-                    HUDLogger.core.error("💥 HUD submit timed out after \(timeout)ns")
+                    self.submitGate = nil
+                    HUDLogger.core.error("memory_submit outcome=timed_out")
+                    gate.finish()
                 }
-                gate.finish()
+            }
+        } onCancel: {
+            // MainActor owns all task handles; this bounded hop performs teardown only.
+            Task { @MainActor [weak self] in
+                guard let self, self.submitGeneration == token else { return }
+                self.cancelInFlightWork()
             }
         }
     }
 
     /// Cancel in-flight submit and clear Working / results without tearing down the session.
     public func dismissResults() {
-        submitGeneration &+= 1
+        cancelInFlightWork()
         lastOutcome = .idle
+        lastRecall = nil
         activationFeedback = nil
     }
 
     /// Escape / collapse: abandon Working and any pending recall.
     public func cancelInFlightWork() {
         submitGeneration &+= 1
+        submitTask?.cancel()
+        submitTask = nil
+        submitTimeoutTask?.cancel()
+        submitTimeoutTask = nil
+        submitGate?.finish()
+        submitGate = nil
+        lastRecall = nil
         if case .syncing = lastOutcome {
             lastOutcome = .idle
         }
@@ -459,10 +487,11 @@ public final class HUDModel {
 
     /// Apply only if this submit is still the active generation (timeout / Escape / supersede).
     private func applyOutcome(_ outcome: HUDOutcome, token: UInt64) {
-        guard submitGeneration == token else { return }
+        guard submitGeneration == token, !Task.isCancelled else { return }
         lastOutcome = outcome
     }
 
+    /// Runs real model dispatch against the injected capability boundary, not fixture-only parser logic.
     private func executeCommand(_ command: HUDCommand, token: UInt64) async {
         switch command {
         case .project(let needle):
@@ -471,33 +500,14 @@ public final class HUDModel {
             await runProjectCreate(title: title, token: token)
         case .projectUpdate(let id, let title):
             await runProjectUpdate(id: id, title: title, token: token)
-        case .store(let narrative):
-            guard isReady, let capture else {
+        case .store(let narrative), .retain(let narrative), .inferWrite(let narrative):
+            guard isReady, let memoryClient else {
                 applyOutcome(.failed(message: "Memory session not ready"), token: token)
                 return
             }
             await runStore(
-                narrative: narrative,
-                capture: capture,
-                provenance: HUDCapabilityID.store.rawValue,
-                tags: [],
-                emptyHint: "store",
-                isJournal: false,
-                token: token
-            )
-        case .retain(let narrative):
-            guard isReady, let capture else {
-                applyOutcome(.failed(message: "Memory session not ready"), token: token)
-                return
-            }
-            await runStore(
-                narrative: narrative,
-                capture: capture,
-                provenance: HUDCapabilityID.memoryRetain.rawValue,
-                tags: [HUDCapabilityID.memoryRetain.rawValue],
-                emptyHint: HUDCapabilityID.memoryRetain.rawValue,
-                isJournal: false,
-                token: token
+                narrative: narrative, client: memoryClient,
+                capability: command.capabilityID, token: token
             )
         case .forget(let target):
             let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -517,54 +527,21 @@ public final class HUDModel {
             )
         case .health:
             await runChainHealth(token: token)
-        case .journal(let body):
-            guard isReady, let capture else {
+        case .journal(let body), .sessionDump(let body):
+            guard isReady, let memoryClient else {
                 applyOutcome(.failed(message: "Memory session not ready"), token: token)
                 return
             }
             await runStore(
-                narrative: body.isEmpty ? Self.defaultCaptureBody(for: .journal) : body,
-                capture: capture,
-                provenance: HUDCapabilityID.journal.rawValue,
-                tags: ["journal"],
-                emptyHint: "journal",
-                isJournal: true,
-                token: token
-            )
-        case .sessionDump(let body):
-            guard isReady, let capture else {
-                applyOutcome(.failed(message: "Memory session not ready"), token: token)
-                return
-            }
-            await runStore(
-                narrative: body.isEmpty ? Self.defaultCaptureBody(for: .sessionDump) : body,
-                capture: capture,
-                provenance: HUDCapabilityID.sessionDump.rawValue,
-                tags: ["journal", "session-dump"],
-                emptyHint: "session dump",
-                isJournal: true,
-                token: token
-            )
-        case .inferWrite(let thought):
-            guard isReady, let capture else {
-                applyOutcome(.failed(message: "Memory session not ready"), token: token)
-                return
-            }
-            await runStore(
-                narrative: thought,
-                capture: capture,
-                provenance: HUDCapabilityID.inferWrite.rawValue,
-                tags: ["infer-write"],
-                emptyHint: HUDCapabilityID.inferWrite.rawValue,
-                isJournal: false,
-                token: token
+                narrative: body.isEmpty ? defaultCaptureBody(for: command.capabilityID) : body,
+                client: memoryClient, capability: command.capabilityID, token: token
             )
         case .recall(let needle):
-            guard isReady, let retrieval else {
+            guard isReady, let memoryClient else {
                 applyOutcome(.failed(message: "Memory session not ready"), token: token)
                 return
             }
-            await runRecall(query: needle, retrieval: retrieval, token: token)
+            await runRecall(query: needle, client: memoryClient, token: token)
         }
     }
 
@@ -780,92 +757,117 @@ public final class HUDModel {
         ProjectStatePanelModel.clientSafeMessage(from: error)
     }
 
-    private func runRecall(query: String, retrieval: RetrievalService, token: UInt64) async {
-        guard !query.isEmpty else {
+    /// Keeps completed/skipped/degraded evidence for both sources, including zero-hit results.
+    private func runRecall(query: String, client: MemoryClientSession, token: UInt64) async {
+        guard !query.isEmpty, query.utf8.count <= 65_536 else {
             applyOutcome(.empty(message: "Type a query to search memories"), token: token)
             return
         }
 
         do {
-            let result = try await retrieval.recallMemory(
+            try Task.checkCancellation()
+            let result = try await client.recall(
                 RecallQuery(text: query, limit: 12, includeVaultFallback: true)
             )
-            if result.hits.isEmpty {
-                applyOutcome(.empty(message: "No memories matched “\(query)”"), token: token)
+            try Task.checkCancellation()
+            guard submitGeneration == token else { return }
+            let hits = Array(result.hits.prefix(12))
+            let status = MemoryClientRecallStatus(result: result)
+            lastRecall = HUDMemoryRecallOutcome(hits: hits, status: status)
+            if hits.isEmpty {
+                applyOutcome(.empty(message: status.emptyMessage), token: token)
             } else {
-                applyOutcome(.recalled(hits: result.hits), token: token)
+                applyOutcome(.recalled(hits: hits), token: token)
+                // Existing nonvisual model feedback carries the safe summary without a View redesign.
+                activationFeedback = status.summary
             }
+            HUDLogger.core.info("memory_recall outcome=complete hits=\(hits.count) degraded=\(status.isDegraded)")
         } catch is CancellationError {
             // Timed out / Escape — outcome already applied by submit/cancel.
+            if submitGeneration == token {
+                lastRecall = nil
+                lastOutcome = .idle
+            }
             return
         } catch {
-            applyOutcome(.failed(message: error.localizedDescription), token: token)
+            applyOutcome(.failed(message: "Memory recall unavailable"), token: token)
+            HUDLogger.core.error("memory_recall outcome=unavailable")
         }
     }
 
+    /// Resolves kind before capture and persists the shared provenance/tag encoding without schema changes.
     private func runStore(
         narrative: String,
-        capture: CaptureService,
-        provenance: String,
-        tags: [String],
-        emptyHint: String,
-        isJournal: Bool,
+        client: MemoryClientSession,
+        capability: HUDCapabilityID,
         token: UInt64
     ) async {
-        guard !narrative.isEmpty else {
-            applyOutcome(.empty(message: "Type \(emptyHint) <text> to capture"), token: token)
+        let body = narrative.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, body.utf8.count <= 65_536,
+            let semantics = MemoryClientWriteSemantics(capabilityID: capability.rawValue)
+        else {
+            applyOutcome(.empty(message: "Type \(capability.rawValue) <text> to capture"), token: token)
             return
         }
 
         let resolvedVisibility = VisibilityFilter.determineVisibility(
-            for: narrative,
+            for: body,
             suggestedVisibility: VisibilityClass.private.rawValue,
-            tags: tags
+            tags: semantics.tags
         )
 
         do {
-            let id = try await capture.storeMemory(
-                narrative: narrative,
+            try Task.checkCancellation()
+            let id = try await client.store(MemoryClientWrite(
+                narrative: body,
                 project: "andromeda-hud",
                 agent: "andromeda-hud",
-                provenance: provenance,
                 visibility: resolvedVisibility,
-                tags: tags
-            )
+                semantics: semantics
+            ))
             let summary = String(id.uuidString.prefix(8))
-            applyOutcome(
-                isJournal ? .journaled(idSummary: summary) : .stored(idSummary: summary),
-                token: token
-            )
+            // A completed save remains accepted, even if the caller cancelled after the durable boundary.
+            guard submitGeneration == token else { return }
+            switch semantics.kind {
+            case .journal, .sessionDump: lastOutcome = .journaled(idSummary: summary)
+            case .episodic, .inferAliasDeprecated, .forgetTombstone: lastOutcome = .stored(idSummary: summary)
+            }
+            HUDLogger.core.info("memory_store outcome=accepted")
         } catch is CancellationError {
+            if submitGeneration == token { lastOutcome = .idle }
             return
         } catch {
-            applyOutcome(.failed(message: error.localizedDescription), token: token)
+            applyOutcome(.failed(message: "Memory capture unavailable"), token: token)
+            HUDLogger.core.error("memory_store outcome=unavailable")
         }
     }
 
-    private static func defaultCaptureBody(for capability: HUDCapabilityID) -> String {
-        let stamp = ISO8601DateFormatter().string(from: Date())
+    /// Uses injected time and distinct narratives for journal versus session-dump intake.
+    private func defaultCaptureBody(for capability: HUDCapabilityID) -> String {
+        let stamp = ISO8601DateFormatter().string(from: now())
         switch capability {
         case .journal:
             return "Journal entry \(stamp) — captured from AndromedaHUD (\(capability.rawValue))."
         case .sessionDump:
             return "Session dump \(stamp) — captured from AndromedaHUD (\(capability.rawValue))."
         default:
-            preconditionFailure("Default capture body is only valid for journal capabilities")
+            return "Journal entry \(stamp) — captured from AndromedaHUD."
         }
     }
 }
 
 /// One-shot resume so work + timeout never double-resume `submitQuery`'s continuation.
+/// Sendability invariant: the only mutable value is lock-protected and is removed before resuming outside the lock.
 private final class SubmitFinishGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Never>?
 
+    /// Owns one waiting submit continuation, shared by its work and timeout teardown paths.
     init(continuation: CheckedContinuation<Void, Never>) {
         self.continuation = continuation
     }
 
+    /// Resumes at most once; no suspension or external callback occurs while holding the lock.
     func finish() {
         lock.lock()
         let cont = continuation

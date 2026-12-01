@@ -1,5 +1,5 @@
 /**
- * RetrievalPlanner + RankFusion — intent routing and fused recall (BIN-250).
+ * RetrievalPlanner + RankFusion — intent routing and fused recall.
  *
  * Agents never pick backends. The planner classifies query intent, routes to
  * available recall sources, merges via reciprocal rank fusion, then suppresses
@@ -175,6 +175,10 @@ public enum RankFusion: Sendable {
         tombstones: Set<UUID> = [],
         limit: Int = 20
     ) -> [FusedRecallHit] {
+        // A zero/negative result budget must not reach Collection.prefix; invalid
+        // denominators must not manufacture an infinite or NaN fused score.
+        guard limit > 0, k.isFinite, k >= 0 else { return [] }
+
         struct Acc {
             var title: String
             var body: String
