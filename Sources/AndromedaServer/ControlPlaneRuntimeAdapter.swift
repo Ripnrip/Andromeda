@@ -5,15 +5,13 @@ import AndromedaProjections
 import Foundation
 import Logging
 
-/// Production adapter that reads the curated control-plane snapshot from the
-/// live runtime objects. Lives in AndromedaServer (not AndromedaHTTP) so the
-/// HTTP layer stays free of server internals.
+/// Reads a curated control-plane snapshot from the existing runtime owners.
 public struct ControlPlaneRuntimeState: ControlPlaneStateSourcing {
     private let configuration: AndromedaRuntimeConfiguration
     private let memoryRuntime: MemoryRuntime
     private let projectionRuntime: ProjectionRuntime
-    private let logger: Logger
 
+    /// Injects existing runtime objects without creating another store or reading credentials.
     public init(
         configuration: AndromedaRuntimeConfiguration,
         memoryRuntime: MemoryRuntime,
@@ -23,23 +21,24 @@ public struct ControlPlaneRuntimeState: ControlPlaneStateSourcing {
         self.configuration = configuration
         self.memoryRuntime = memoryRuntime
         self.projectionRuntime = projectionRuntime
-        self.logger = logger
     }
 
+    /// Reads counts only; failures become finite codes before the HTTP route can log them.
     public func snapshot() async throws -> ControlPlaneSnapshot {
-        // Read-only and honest: a plain count from the operational store —
-        // never a journal rebuild (a rebuild wipes the hot store mid-flight;
-        // a count must not mutate) — with errors propagated so an unreadable
-        // store surfaces as a 500, not a falsely-empty 200. No secrets, no
-        // provider brands (capability curtain).
-        let memoryCount = try await memoryRuntime.operationalRecordCount()
-        let pending = try await backlogCount()
-
-        var surfaces = ["http", "mcp"]
-        if ControlPlaneRoute.isEnabled() {
+        let memoryCount: Int
+        let pending: Int
+        do {
+            try Task.checkCancellation()
+            memoryCount = try await memoryRuntime.operationalRecordCount()
+            pending = try await projectionRuntime.pendingCount()
+        } catch {
+            throw MemoryCapabilityFailure.classify(error)
+        }
+        var surfaces = ["http"]
+        if configuration.mcp != nil { surfaces.append("mcp") }
+        if ControlPlaneRoute.isEnabled(), configuration.mcp?.bearerToken.isEmpty == false {
             surfaces.append("control")
         }
-
         return ControlPlaneSnapshot(
             service: configuration.serviceName,
             version: configuration.version,
@@ -48,21 +47,14 @@ public struct ControlPlaneRuntimeState: ControlPlaneStateSourcing {
             capturedAt: Date().timeIntervalSince1970
         )
     }
-
-    /// Pending projection retries, read without draining.
-    private func backlogCount() async throws -> Int {
-        try await projectionRuntime.pendingCount()
-    }
 }
 
-/// Production dispatcher — the single source of actions. Every surface
-/// (HTTP route, CLI, future MCP tools) funnels through `dispatch`; none may
-/// hold logic of its own. Each case calls the same runtime method the
-/// periodic `serve` loop calls.
+/// Dispatches control actions through the same projection owner as the periodic runtime loop.
 public struct ControlPlaneRuntimeActions: ControlActionDispatching {
     private let projectionRuntime: ProjectionRuntime
     private let logger: Logger
 
+    /// Uses the existing projection owner; no direct backend fanout occurs at this adapter.
     public init(
         projectionRuntime: ProjectionRuntime,
         logger: Logger = Logger(label: "andromeda.control-plane.actions")
@@ -71,34 +63,38 @@ public struct ControlPlaneRuntimeActions: ControlActionDispatching {
         self.logger = logger
     }
 
+    /// Returns bounded counts or finite errors, never raw queue/provider failure strings.
     public func dispatch(_ action: ControlAction) async -> ControlActionOutcome {
         switch action {
         case .drainProjections:
             do {
-                let outcomes = try await projectionRuntime.retryPending()
-                let recovered = outcomes.filter { $0.newReceipt.status == .committed }.count
+                try Task.checkCancellation()
+                let pass = try await projectionRuntime.retryPendingPass()
+                let outcomes = pass.outcomes
+                let recovered = outcomes.filter { $0.disposition == .committed }.count
+                let summary = pass.summary
+                let blocked = outcomes.filter { if case .blocked = $0.disposition { return true }; return false }.count
+                let retained = summary.retained
+                let attempted = summary.attempted
                 logger.info(
-                    "🎛️ control drain-projections",
+                    "Control projection retry pass completed",
                     metadata: [
-                        "attempted": .stringConvertible(outcomes.count),
+                        "attempted": .stringConvertible(attempted),
                         "recovered": .stringConvertible(recovered),
+                        "blocked": .stringConvertible(blocked),
+                        "retained": .stringConvertible(retained),
+                        "state": .string(summary.state.rawValue),
                     ]
                 )
                 return ControlActionOutcome(
                     action: action.rawValue,
-                    status: .ok,
-                    detail: "attempted \(outcomes.count), recovered \(recovered)"
+                    status: retained == 0 && summary.state == .completed ? .ok : .error,
+                    detail: "attempted \(attempted), recovered \(recovered), blocked \(blocked), retained \(retained)"
                 )
             } catch {
-                logger.error(
-                    "💥 control drain-projections failed",
-                    metadata: ["error": .string(String(describing: error))]
-                )
-                return ControlActionOutcome(
-                    action: action.rawValue,
-                    status: .error,
-                    detail: "drain failed: \(error.localizedDescription)"
-                )
+                let failure = MemoryCapabilityFailure.classify(error)
+                logger.error("Control projection drain failed", metadata: ["code": .string(failure.rawValue)])
+                return ControlActionOutcome(action: action.rawValue, status: .error, detail: failure.rawValue)
             }
         }
     }

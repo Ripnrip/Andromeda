@@ -57,7 +57,7 @@ struct Serve: AsyncParsableCommand {
     @Option(name: .long, help: "Base URL for the Qdrant HTTP API. Defaults to http://localhost:6333.")
     var qdrantUrl: String = "http://localhost:6333"
 
-    @Option(name: .long, help: "Universal bearer token any agent client uses for POST /mcp. Env: ANDROMEDA_MCP_BEARER_TOKEN. Enables memory read/write and configured tools when set.")
+    @Option(name: .long, help: "Bearer token for POST /mcp. Env: ANDROMEDA_MCP_BEARER_TOKEN. Configured tools remain available; memory additionally requires trusted principal composition.")
     var mcpBearerToken: String?
 
     @Option(name: .long, help: "Keychain service holding the GitHub token. Env: ANDROMEDA_GITHUB_TOKEN_SERVICE.")
@@ -123,8 +123,12 @@ struct Serve: AsyncParsableCommand {
             let automation = automationAllowed || env["ANDROMEDA_TOOLS_AUTOMATION"] == "1"
             mcpConfiguration = try MCPConfiguration(
                 bearerToken: bearerToken,
-                tools: ToolsBrokerConfiguration(automationAllowed: automation, github: github, slack: slack)
+                tools: ToolsBrokerConfiguration(automationAllowed: automation, github: github, slack: slack),
+                // No trusted principal source is provisioned by this CLI. Never infer authority
+                // from agent_id, ambient identity, a credential hash, or an installed-check pin.
+                memoryPrincipal: nil
             )
+            logger.warning("Memory authority unavailable", metadata: ["code": .string("principal_binding_required")])
             logger.info(
                 "Tools/MCP broker enabled",
                 metadata: [
@@ -136,19 +140,18 @@ struct Serve: AsyncParsableCommand {
         }
 
         let hostIngress = memoryIngress || env["ANDROMEDA_MEMORY_INGRESS"] == "1"
-        if hostIngress, mcpConfiguration == nil {
-            throw ValidationError(
-                "memory ingress requires ANDROMEDA_MCP_BEARER_TOKEN — serve binds 0.0.0.0 and will not expose unauthenticated writes"
-            )
+        if hostIngress {
+            // Do not construct the legacy writer or advertise a disabled alternate authority.
+            throw ValidationError("Memory ingress unavailable: trusted principal and execution capability required.")
         }
-        let ingress = hostIngress ? MemoryIngressHost.make(logger: logger) : nil
 
         let server = try AndromedaRuntimeServer(
             configuration: AndromedaRuntimeConfiguration(host: host, port: port, mcp: mcpConfiguration),
             journalFileURL: URL(fileURLWithPath: journalPath),
             vaultDirectoryURL: vaultDir.map { URL(fileURLWithPath: $0) },
             qdrantBaseURL: qdrantBaseURL,
-            lettaIngress: ingress,
+            currentProjectionRecord: nil,
+            lettaIngress: nil,
             logger: logger
         )
         try await server.run()

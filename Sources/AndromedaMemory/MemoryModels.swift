@@ -14,9 +14,18 @@ public enum PrivacyLevel: String, Codable, CaseIterable, Comparable, Sendable {
     case `public`
     case project
     case `private`
+    /// Local-only content requiring an explicit internal recall ceiling and owner scope.
+    case `internal` = "internal"
 
+    /// Orders privacy from least to most restrictive; internal can never lower a policy floor.
     public static func < (lhs: PrivacyLevel, rhs: PrivacyLevel) -> Bool {
         lhs.rank < rhs.rank
+    }
+
+    /// Parses optional ingress labels conservatively; Codable still rejects unsupported enum values.
+    public static func parse(_ rawValue: String?) -> PrivacyLevel {
+        guard let rawValue else { return .private }
+        return PrivacyLevel(rawValue: rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .private
     }
 
     private var rank: Int {
@@ -24,6 +33,7 @@ public enum PrivacyLevel: String, Codable, CaseIterable, Comparable, Sendable {
         case .public: 0
         case .project: 1
         case .private: 2
+        case .internal: 3
         }
     }
 }
@@ -148,7 +158,7 @@ public struct RememberIntent: Codable, Equatable, Sendable {
         source: MemorySource,
         content: String,
         kind: MemoryKind,
-        privacyLevel: PrivacyLevel,
+        privacyLevel: PrivacyLevel = .private,
         tags: [String] = [],
         metadata: [String: String] = [:],
         idempotencyKey: IdempotencyKey,
@@ -211,7 +221,7 @@ public struct RecallRequest: Codable, Equatable, Sendable {
         query: String,
         purpose: String? = nil,
         scope: EventScope,
-        privacyCeiling: PrivacyLevel,
+        privacyCeiling: PrivacyLevel = .private,
         resultLimit: Int = 5,
         kinds: [MemoryKind] = [],
         recencyWindowDays: Int? = nil,
@@ -284,11 +294,28 @@ public struct MemoryClassification: Equatable, Sendable {
     }
 }
 
+/// Finite caller-safe validation failures; no caller-controlled values enter diagnostic text.
+public enum MemoryRecallValidationError: Error, Equatable, Sendable {
+    case invalidRecencyWindow
+}
+
+/// Whether an injected projection is reviewed as on-device or must satisfy the export floor.
+public enum MemoryProjectionPrivacyBoundary: Equatable, Sendable {
+    case local
+    case export
+}
+
 public protocol MemoryProjectionSink: Sendable {
     var sinkID: String { get }
     var schemaVersion: String { get }
+    var privacyBoundary: MemoryProjectionPrivacyBoundary { get }
     func accepts(_ record: MemoryRecord) -> Bool
     func write(record: MemoryRecord) async throws -> MemoryWriteReceipt
+}
+
+extension MemoryProjectionSink {
+    /// Unannotated sinks are treated as exporters, never implicitly trusted with local-only rows.
+    public var privacyBoundary: MemoryProjectionPrivacyBoundary { .export }
 }
 
 public protocol MemoryOperationalStore: Sendable {
@@ -300,9 +327,16 @@ public protocol MemoryOperationalStore: Sendable {
     func recordCount() async throws -> Int
 }
 
-public struct DefaultMemoryClassifier: Sendable {
+/// Injects classification without granting authority to weaken the independent privacy policy.
+public protocol MemoryClassifying: Sendable {
+    func classify(_ intent: RememberIntent) throws -> MemoryClassification
+}
+
+public struct DefaultMemoryClassifier: MemoryClassifying {
+    /// Creates the existing deterministic normalizer; it performs no external inference.
     public init() {}
 
+    /// Normalizes persisted fields without deciding or weakening the runtime privacy floor.
     public func classify(_ intent: RememberIntent) throws -> MemoryClassification {
         let trimmed = intent.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -342,7 +376,10 @@ public struct DefaultMemoryClassifier: Sendable {
 public struct DefaultMemoryRoutingPolicy: Sendable {
     public init() {}
 
+    /// Requires both sink acceptance and independent export authorization unless explicitly local.
     public func sinks(for record: MemoryRecord, availableSinks: [any MemoryProjectionSink]) -> [any MemoryProjectionSink] {
-        availableSinks.filter { $0.accepts(record) }
+        availableSinks.filter { sink in
+            (sink.privacyBoundary == .local || MemoryPrivacyPolicy.isExportable(record)) && sink.accepts(record)
+        }
     }
 }

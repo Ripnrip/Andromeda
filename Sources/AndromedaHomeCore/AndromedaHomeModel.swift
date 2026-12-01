@@ -27,6 +27,9 @@ public final class AndromedaHomeModel {
     public var memory = AndromedaMemorySession()
     public var memoryQuery: String = ""
     public var fleetStatus: FleetHealthStatus = .unknown
+    public let installedMemory = MemoryV1AppLifecycle()
+    @ObservationIgnored private let installedActivation: MemoryV1AppActivation?
+    @ObservationIgnored private var isShuttingDown = false
     /// 🎯 FleetObserveComposer headline (or healthy summary) — chrome only, no roster.
     public var fleetDetail: String = "health.json not loaded"
     public var fleetAttentionCount: Int = 0
@@ -36,14 +39,32 @@ public final class AndromedaHomeModel {
     /// 🔮 Capability surface for `project.state.*` — live Studio bridge by default.
     public private(set) var projectSurface: any ProjectStateSurface
 
-    public init(projectSurface: (any ProjectStateSurface)? = nil) {
+    /// Trusted activation is optional; the shipped composition supplies none until trust exists.
+    public init(projectSurface: (any ProjectStateSurface)? = nil,
+                installedActivation: MemoryV1AppActivation? = nil) {
         self.projectSurface = projectSurface ?? ProjectStateBridgeFactory.makeStudioBridge()
+        self.installedActivation = installedActivation
     }
 
+    /// Binds only the exact already-open Home authority, never runtime journal/SQLite or another factory.
     public func bootstrap() async {
+        guard !isShuttingDown else { return }
         await memory.start()
+        guard !isShuttingDown else { memory.shutdown(); return }
+        do {
+            try installedMemory.activate(appOwnedContainer: memory.appOwnedMemoryAuthority, trusted: installedActivation)
+        } catch {
+            AndromedaMemoryLogger.core.error("memory_check state=not_ready")
+        }
         refreshFleet()
         await refreshProjectState()
+    }
+
+    /// Stops and joins installed work before releasing this app's store references.
+    public func shutdown() async {
+        isShuttingDown = true
+        await installedMemory.shutdown()
+        memory.shutdown()
     }
 
     /// 📡 Fleet pulse + async `project.state.list` (footer Refresh).

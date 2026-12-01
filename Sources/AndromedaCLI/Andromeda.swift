@@ -22,6 +22,7 @@ struct Andromeda: AsyncParsableCommand {
             MCPHubCommand.self,
             FleetCommand.self,
             MemoryChainCommand.self,
+            MemoryV1Command.self,
         ],
         defaultSubcommand: Status.self
     )
