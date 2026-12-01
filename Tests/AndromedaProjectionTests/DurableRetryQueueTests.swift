@@ -33,12 +33,15 @@ struct DurableRetryQueueTests {
         try await queue.enqueue(.init(memoryRecord: record, receipt: failureReceipt, enqueuedAt: Date()))
 
         let flakySink = FlakySink(sinkID: "sink.recoverable", failNext: false)
-        let runtime = ProjectionRuntime(sinks: [flakySink], queue: queue)
+        let runtime = ProjectionRuntime(sinks: [flakySink], queue: queue, currentRecord: { id in
+            id == record.memoryID ? record : nil
+        })
         let outcomes = try await runtime.retryPending()
 
         #expect(outcomes.count == 1)
         #expect(outcomes.first?.oldReceipt.status == .retryableFailure)
         #expect(outcomes.first?.newReceipt.status == .committed)
+        #expect(await flakySink.calls == 1)
         #expect(try await runtime.pendingCount() == 0)
     }
 
@@ -51,11 +54,14 @@ struct DurableRetryQueueTests {
         try await queue.enqueue(.init(memoryRecord: record, receipt: failureReceipt, enqueuedAt: Date()))
 
         let brokenSink = FlakySink(sinkID: "sink.broken", failNext: true)
-        let runtime = ProjectionRuntime(sinks: [brokenSink], queue: queue)
+        let runtime = ProjectionRuntime(sinks: [brokenSink], queue: queue, currentRecord: { id in
+            id == record.memoryID ? record : nil
+        })
         let outcomes = try await runtime.retryPending()
 
         #expect(outcomes.count == 1)
         #expect(outcomes.first?.newReceipt.status == .retryableFailure)
+        #expect(await brokenSink.calls == 1)
         #expect(try await runtime.pendingCount() == 1)
     }
 
@@ -103,6 +109,7 @@ private actor FlakySink: MemoryProjectionSink {
     let sinkID: String
     let schemaVersion: String = "sink.v1"
     var failNext: Bool
+    private(set) var calls = 0
 
     init(sinkID: String, failNext: Bool) {
         self.sinkID = sinkID
@@ -112,6 +119,7 @@ private actor FlakySink: MemoryProjectionSink {
     nonisolated func accepts(_ record: MemoryRecord) -> Bool { true }
 
     func write(record: MemoryRecord) async throws -> MemoryWriteReceipt {
+        calls += 1
         if failNext {
             throw AndromedaRuntimeError.operationalStoreFailed("Injected failure.")
         }

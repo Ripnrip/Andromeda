@@ -12,7 +12,7 @@ struct AndromedaMemoryCommandTests {
         #expect(AndromedaMemoryCommand.parse("recall andromeda") == .recall(query: "andromeda"))
         #expect(AndromedaMemoryCommand.parse("store hello hive") == .store(narrative: "hello hive"))
         #expect(AndromedaMemoryCommand.parse("journal end of day") == .journal(body: "end of day"))
-        #expect(AndromedaMemoryCommand.parse("session dump wrap-up") == .journal(body: "wrap-up"))
+        #expect(AndromedaMemoryCommand.parse("session dump wrap-up") == .sessionDump(body: "wrap-up"))
         #expect(AndromedaMemoryCommand.parse("memory_retain durable") == .retain(narrative: "durable"))
         #expect(AndromedaMemoryCommand.parse("memory_forget id-1") == .forget(target: "id-1"))
         #expect(AndromedaMemoryCommand.parse("memory_health") == .health)

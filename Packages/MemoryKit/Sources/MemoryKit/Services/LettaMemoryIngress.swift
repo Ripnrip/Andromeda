@@ -79,6 +79,8 @@ public enum LettaIngressError: Error, LocalizedError, Sendable, Equatable {
     case titleUnsafeForFrontmatter
     /// agentID failed the memfs charset allowlist.
     case agentIDInvalid(String)
+    /// The shared native-leaf runner does not authorize hook/interpreter-capable execution.
+    case executionCapabilityUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -98,6 +100,8 @@ public enum LettaIngressError: Error, LocalizedError, Sendable, Equatable {
             "🌩️ Title contains characters unsafe for single-line YAML frontmatter (newlines, control chars, or leading metacharacters)."
         case let .agentIDInvalid(id):
             "🌩️ agentID '\(id)' failed the memfs charset allowlist (expected hex + hyphen)."
+        case .executionCapabilityUnavailable:
+            "Memory ingress execution capability unavailable."
         }
     }
 
@@ -112,6 +116,7 @@ public enum LettaIngressError: Error, LocalizedError, Sendable, Equatable {
         case .verificationFailed: "verification_failed"
         case .titleUnsafeForFrontmatter: "title_unsafe"
         case .agentIDInvalid: "agent_id_invalid"
+        case .executionCapabilityUnavailable: "execution_capability_unavailable"
         }
     }
 }
@@ -206,48 +211,12 @@ public actor GitBackedLettaWriter: LettaMemoryWriting {
         self.telemetry = telemetry
     }
 
+    /// Refuses before classification, telemetry, filesystem access or execution. An injected
+    /// ProcessRunning alone is not a reviewed Git/Node containment capability. Retained rendering
+    /// helpers are compatibility code, not an activation path; see the composition ADR.
     public func write(_ fact: LettaMemoryFact, to agentID: String) async throws -> LettaMemoryReceipt {
-        // Cloak gate before any disk/git work — never seal a public-tagged cloak body.
-        let fact = fact.cloaked
-        await telemetry.emit(
-            TelemetryEvent(
-                name: "memory.ingress.write.start",
-                attributes: Self.safeAttributes(agentID: agentID, visibility: fact.visibility)
-            )
-        )
-
-        do {
-            let receipt = try await writeSealed(fact, to: agentID)
-            await telemetry.emit(
-                TelemetryEvent(
-                    name: "memory.ingress.write.ok",
-                    attributes: Self.safeAttributes(
-                        agentID: agentID,
-                        visibility: fact.visibility,
-                        extra: [
-                            "unchanged": receipt.unchanged ? "true" : "false",
-                            "commit_sha": String(receipt.commitSHA.prefix(12)),
-                            "content_hash": String(receipt.contentHash.prefix(19)),
-                        ]
-                    ),
-                    status: .ok
-                )
-            )
-            return receipt
-        } catch {
-            await telemetry.emit(
-                TelemetryEvent(
-                    name: "memory.ingress.write.error",
-                    attributes: Self.safeAttributes(
-                        agentID: agentID,
-                        visibility: fact.visibility,
-                        extra: ["error_code": Self.telemetryCode(for: error)]
-                    ),
-                    status: .error
-                )
-            )
-            throw error
-        }
+        try Task.checkCancellation()
+        throw LettaIngressError.executionCapabilityUnavailable
     }
 
     /// Counts, statuses, and IDs only. Never source, title, slug, path, or raw errors.

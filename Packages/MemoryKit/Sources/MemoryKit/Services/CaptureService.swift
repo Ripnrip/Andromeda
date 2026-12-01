@@ -1,81 +1,63 @@
-/**
- * 🎭 The CaptureService - The Hot-Path Memory Quill
- *
- * "Ink meets parchment in a single breath: hash the tale, seal the block,
- * return the id before the cold world even stirs. No vault walks, no vector
- * pilgrimages — only the local ledger's ACID curtain call."
- *
- * - The Theatrical Capture Virtuoso of Anima
- */
-
-import Foundation
 import CryptoKit
+import Foundation
+import OSLog
 
-/// 🆔 MemoryID — the UUID handed back the instant a capture lands in the hot store.
+/// The durable identity returned after a successful local capture.
 public typealias MemoryID = UUID
 
-/// 🌩️ Errors from the transactional store_memory rite.
+/// Finite capture failures; cancellation remains distinct control flow.
 public enum CaptureServiceError: Error, LocalizedError, Sendable {
     case emptyNarrative
     case storage(AnimaStorageError)
 
+    /// Exposes only the storage boundary's sanitized categories, never raw diagnostics.
     public var errorDescription: String? {
         switch self {
         case .emptyNarrative:
-            return "🌩️ Cannot capture an empty narrative — the quill refuses blank parchment."
+            return "Cannot capture an empty narrative."
         case .storage(let underlying):
             return underlying.errorDescription
         }
     }
 }
 
-/// 🌟 CaptureService — transactional `store_memory` for Anima's hot path.
-///
-/// Flow: content_hash(narrative) → SwiftDataContainer.insert → optional AnimaLedger seal → MemoryID.
-/// Explicitly does **not** touch Obsidian, Qdrant, LadybugDB, or CloudKit.
+/// Transactional local capture. No projection, process, or remote transport is invoked.
 @available(macOS 14.0, iOS 17.0, *)
 public actor CaptureService {
-    /// 💎 The hot SwiftData vault (actor-isolated ACID journal).
     private let container: SwiftDataContainer
-
-    /// 🛡️ Optional Merkle/Anima seal ledger. When nil, inserts still succeed without sealing.
     private var ledger: AnimaLedger?
-
-    /// 👑 Latest seal after the most recent successful capture (nil if no ledger or never sealed).
     public private(set) var latestSeal: String?
 
-    /// 🔮 Conjure a capture service bound to a vault, optionally with an integrity ledger.
-    /// - Parameters:
-    ///   - container: Actor-isolated SwiftData hot store.
-    ///   - ledger: When provided, each successful insert appends a sealed AnimaBlock.
+    /// A closed diagnostic vocabulary cannot accept record identities or payload-derived values.
+    enum Diagnostic: String, CaseIterable, Sendable {
+        case emptyNarrative, cancelled, storageRejected, storageFailed, committedSealed, committedUnsealed
+
+        /// Every emission describes one operation using finite categories and a fixed count.
+        var attributes: [String: String] { ["outcome": rawValue, "operation_count": "1"] }
+    }
+
+    private static let logger = Logger(subsystem: "Andromeda.MemoryKit", category: "Capture")
+
+    /// Binds the existing app-owned store and optional local integrity ledger.
     public init(container: SwiftDataContainer, ledger: AnimaLedger? = AnimaLedger()) {
         self.container = container
         self.ledger = ledger
         self.latestSeal = ledger?.latestSeal
     }
 
-    /// 🧮 Compute the deterministic content_hash for a narrative body.
-    /// Format: `sha256:<hex>` — the join key across hot store, vault, and indexes.
+    /// Computes the stable local join key; hashes are never diagnostic attributes.
     public nonisolated static func contentHash(for narrative: String) -> String {
         let digest = SHA256.hash(data: Data(narrative.utf8))
-        let hex = digest.hexLowercase
-        return "sha256:\(hex)"
+        return "sha256:\(digest.hexLowercase)"
     }
 
-    /// 📥 store_memory — hash → insert → seal (if ledger available) → return MemoryID immediately.
+    /// Persists a classified snapshot, optionally seals it, then returns its durable identity.
     ///
-    /// Hot-path boundary: this method only talks to `SwiftDataContainer` and optional `AnimaLedger`.
-    /// It never invokes Obsidian writers, QdrantIndexer, LadybugIndexer, or CloudKitSyncEngine.
-    ///
-    /// - Parameters:
-    ///   - narrative: The episodic text to capture (must be non-empty).
-    ///   - project: Project / workspace label.
-    ///   - agent: Capturing agent identity.
-    ///   - provenance: Source metadata string.
-    ///   - visibility: Override; defaults to `private`.
-    ///   - tags: Optional classification tags.
-    ///   - id: Optional client-supplied MemoryID (defaults to a fresh UUID).
-    /// - Returns: The MemoryID of the persisted episodic record.
+    /// Credential/cloak forcing precedes persistence even under an explicit exportable suggestion.
+    /// Unknown visibility remains private. Cancellation is honored before the local commit and
+    /// preserved across the storage boundary. There is deliberately no cancellation check or
+    /// throwing/suspending work after a successful insert: an accepted commit is not negated.
+    /// Existing tags/provenance are preserved locally; no model schema or write-kind is added.
     @discardableResult
     public func storeMemory(
         narrative: String,
@@ -86,19 +68,26 @@ public actor CaptureService {
         tags: [String] = [],
         id: UUID = UUID()
     ) async throws -> MemoryID {
+        do {
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            Self.log(.cancelled)
+            throw CancellationError()
+        }
+
         let trimmedNarrative = narrative.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedNarrative.isEmpty else {
+            Self.log(.emptyNarrative)
             throw CaptureServiceError.emptyNarrative
         }
 
-        // 🎨 Resolve visibility: honor override when it is a known class; else cloak as private.
-        let resolvedVisibility = VisibilityClass(rawValue: visibility)?.rawValue
-            ?? VisibilityClass.private.rawValue
-
-        // ✨ Hash the tale before the curtain rises
+        // Metadata is local-only, but credential/cloak markers there must not lower the floor.
+        let resolvedVisibility = VisibilityFilter.determineVisibility(
+            for: [trimmedNarrative, project, agent, provenance].joined(separator: "\n"),
+            suggestedVisibility: visibility,
+            tags: tags
+        )
         let contentHash = Self.contentHash(for: trimmedNarrative)
-        print("🌐 ✨ STORE_MEMORY AWAKENS! hash=\(contentHash) visibility=\(resolvedVisibility)")
-
         let snapshot = AnimaEpisodicRecordSnapshot(
             id: id,
             contentHash: contentHash,
@@ -112,37 +101,45 @@ public actor CaptureService {
             materializedPath: nil
         )
 
-        // 💎 ACID insert into the hot vault — uniqueness enforced on content_hash
         do {
+            try Task.checkCancellation()
             try await container.insert(snapshot, checkUniqueHash: true)
+        } catch is CancellationError {
+            Self.log(.cancelled)
+            throw CancellationError()
         } catch let storageError as AnimaStorageError {
+            Self.log(.storageRejected)
             throw CaptureServiceError.storage(storageError)
         } catch {
-            throw CaptureServiceError.storage(.saveFailed(error.localizedDescription))
+            Self.log(.storageFailed)
+            throw CaptureServiceError.storage(.sanitizedMutationFailure(error))
         }
 
-        // 🛡️ Seal the block when a ledger is available; otherwise skip without blocking return
         if var activeLedger = ledger {
             let block = activeLedger.append(contentHash: contentHash, id: id)
             ledger = activeLedger
             latestSeal = block.seal
-            print("🛡️ ✨ MEMORY SEALED! seal=\(block.seal.prefix(16))…")
+            Self.log(.committedSealed)
         } else {
             latestSeal = nil
-            print("🌙 ⚠️ Gentle reminder: no AnimaLedger — capture persisted without seal.")
+            Self.log(.committedUnsealed)
         }
-
-        print("🎉 ✨ STORE_MEMORY MASTERPIECE COMPLETE! id=\(id)")
         return id
     }
 
-    /// 🔍 Peek at the current AnimaLedger (copy), if one was configured.
-    public func currentLedger() -> AnimaLedger? {
-        ledger
-    }
+    /// Returns a value copy of the optional local seal chain.
+    public func currentLedger() -> AnimaLedger? { ledger }
 
-    /// 🛡️ Verify the seal chain when a ledger is present.
-    public func verifySealChain() -> Result<Void, AnimaSeal.ValidationError>? {
-        ledger?.verify()
+    /// Verifies the configured local chain without exposing its values through telemetry.
+    public func verifySealChain() -> Result<Void, AnimaSeal.ValidationError>? { ledger?.verify() }
+
+    /// Logs only a closed category and operation count; stdout remains free of capture evidence.
+    private static func log(_ diagnostic: Diagnostic) {
+        switch diagnostic {
+        case .storageRejected, .storageFailed:
+            logger.warning("Capture outcome=\(diagnostic.rawValue, privacy: .public) operation_count=1")
+        case .emptyNarrative, .cancelled, .committedSealed, .committedUnsealed:
+            logger.info("Capture outcome=\(diagnostic.rawValue, privacy: .public) operation_count=1")
+        }
     }
 }
