@@ -10,9 +10,9 @@ Canonical honesty table: [docs/ANDROMEDA-CONTROL-PLANE.md](docs/ANDROMEDA-CONTRO
 |--------|--------------|---------|
 | Memory (Anima) | Battle-test dual-home; Letta WS; CloudKit GUI | 🚧 |
 | MCP home | Shared `MCPServerRegistry` lifecycle + dedupe (BIN-41 lineage → Gate F) | 🚧 observe; consolidate 📐 |
-| Skills home | `SkillRegistry` inventory → invoke surface (HAB-39) | 📐 |
+| Skills home | `SkillRegistry` inventory → invoke surface (HAB-39) | 🚧 observe; invoke 📐 |
 | LLM proxy | Autocache → multi-provider / OpenAI-compat / breakers (Gate D) | 🚧 Autocache only |
-| Secrets broker | Keychain vault + capability IDs (`slack_proxy`, `github_proxy`, `write.too`, …) | 📐 |
+| Secrets broker | Keychain vault + capability IDs (`slack_proxy`, `github_proxy`, `write.too`, …) | 🚧 Keychain + leases; hub inject / `write.too` 📐 |
 | Fleet runtime | Plist SoT + FleetObserve/Telemetry pulse + Swift mutate (BIN-101) | 🚧 observe; mutate 📐 |
 
 **Not a flip claim:** documenting these pillars does **not** ship secrets broker or MCP consolidate, and does **not** clear workspace promotion.
