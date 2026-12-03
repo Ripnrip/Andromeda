@@ -1,6 +1,10 @@
 import AndromedaDomain
 import Foundation
 
+#if canImport(OSLog)
+import OSLog
+#endif
+
 /// Stable curtain capability IDs the broker may lease.
 /// Clients see these IDs only — never raw Keychain service/account or env key names.
 /// `write.too` is intentionally omitted from this slice.
@@ -55,6 +59,10 @@ public actor SecretsBroker {
         let expiresAt: Date
     }
 
+    #if canImport(OSLog)
+    private let logger = Logger(subsystem: "com.andromeda.secrets", category: "broker")
+    #endif
+
     private let provider: (any SecretProviding)?
     private let catalog: [SecretCapabilityID: SecretReference]
     private let leaseTTL: TimeInterval
@@ -94,14 +102,17 @@ public actor SecretsBroker {
     public func issueLease(for capability: SecretCapabilityID) async -> SecretLeaseReceipt {
         pruneExpiredLeases()
         guard let provider, let reference = catalog[capability] else {
+            logDecision("🔐 issueLease denied", capability: capability, detail: "uncatalogued_or_deny_all")
             return SecretLeaseReceipt(leaseID: LeaseID(rawValue: UUID()), granted: false, capability: capability)
         }
         do {
             _ = try await provider.secret(for: reference)
         } catch {
+            logDecision("🔐 issueLease denied", capability: capability, detail: "probe_failed")
             return SecretLeaseReceipt(leaseID: LeaseID(rawValue: UUID()), granted: false, capability: capability)
         }
         if activeLeaseCount() >= maxActiveLeases {
+            logDecision("🔐 issueLease denied", capability: capability, detail: "budget_exhausted")
             return SecretLeaseReceipt(leaseID: LeaseID(rawValue: UUID()), granted: false, capability: capability)
         }
         let id = UUID()
@@ -111,37 +122,58 @@ public actor SecretsBroker {
             reference: reference,
             expiresAt: expiresAt
         )
+        logDecision("🔐 issueLease granted", capability: capability, detail: "ok")
         return SecretLeaseReceipt(leaseID: LeaseID(rawValue: id), granted: true, capability: capability)
     }
 
     /// Returns whether an issued lease is still active. Never resolves secret bytes.
     public func authorize(leaseID: LeaseID) -> SecretLeaseReceipt {
         guard let record = leases[leaseID.rawValue] else {
+            logDecision("🔐 authorize denied", capability: nil, detail: "unknown_lease")
             return SecretLeaseReceipt(leaseID: leaseID, granted: false, capability: nil)
         }
         if record.expiresAt <= clock() {
             leases.removeValue(forKey: leaseID.rawValue)
+            logDecision("🔐 authorize denied", capability: record.capability, detail: "expired")
             return SecretLeaseReceipt(leaseID: leaseID, granted: false, capability: record.capability)
         }
+        logDecision("🔐 authorize granted", capability: record.capability, detail: "active")
         return SecretLeaseReceipt(leaseID: leaseID, granted: true, capability: record.capability)
     }
 
     /// Resolves secret bytes for an active lease once, then consumes the lease.
     /// Call-time only — do not cache the returned value beyond the immediate upstream call.
     public func resolve(_ leaseID: LeaseID) async throws -> String {
-        guard let provider else { throw SecretsBrokerError.leaseDenied }
-        guard let record = leases[leaseID.rawValue] else { throw SecretsBrokerError.leaseUnknown }
+        guard let provider else {
+            logDecision("🔐 resolve denied", capability: nil, detail: "deny_all")
+            throw SecretsBrokerError.leaseDenied
+        }
+        guard let record = leases[leaseID.rawValue] else {
+            logDecision("🔐 resolve denied", capability: nil, detail: "unknown_lease")
+            throw SecretsBrokerError.leaseUnknown
+        }
         if record.expiresAt <= clock() {
             leases.removeValue(forKey: leaseID.rawValue)
+            logDecision("🔐 resolve denied", capability: record.capability, detail: "expired")
             throw SecretsBrokerError.leaseExpired
         }
         do {
             let value = try await provider.secret(for: record.reference)
             leases.removeValue(forKey: leaseID.rawValue)
+            logDecision("🔐 resolve ok", capability: record.capability, detail: "consumed")
             return value
         } catch {
+            logDecision("🔐 resolve denied", capability: record.capability, detail: "backend_unavailable")
             throw SecretsBrokerError.secretUnavailable
         }
+    }
+
+    /// Privacy-safe decision log: curtain ID + outcome only — never secret bytes or Keychain refs.
+    private func logDecision(_ event: String, capability: SecretCapabilityID?, detail: String) {
+        #if canImport(OSLog)
+        let cap = capability?.rawValue ?? "none"
+        logger.info("\(event, privacy: .public) capability=\(cap, privacy: .public) detail=\(detail, privacy: .public)")
+        #endif
     }
 
     /// Lists curtain IDs present in the wired catalog (not proof the Keychain item exists).
