@@ -27,6 +27,11 @@ public final class AndromedaHomeModel {
     public var memory = AndromedaMemorySession()
     public var memoryQuery: String = ""
     public var fleetStatus: FleetHealthStatus = .unknown
+    public let installedMemory = MemoryV1AppLifecycle()
+    @ObservationIgnored private let installedActivation: MemoryV1AppActivation?
+    @ObservationIgnored private let runtimeInstalledTransport: MemoryV1AppTransportConfiguration?
+    @ObservationIgnored private var installedTransportServer: MemoryV1UnixServer?
+    @ObservationIgnored private var isShuttingDown = false
     /// 🎯 FleetObserveComposer headline (or healthy summary) — chrome only, no roster.
     public var fleetDetail: String = "health.json not loaded"
     public var fleetAttentionCount: Int = 0
@@ -36,14 +41,104 @@ public final class AndromedaHomeModel {
     /// 🔮 Capability surface for `project.state.*` — live Studio bridge by default.
     public private(set) var projectSurface: any ProjectStateSurface
 
-    public init(projectSurface: (any ProjectStateSurface)? = nil) {
+    /// Trusted activation is optional; default composition stays inert until trust and transport are supplied.
+    public init(projectSurface: (any ProjectStateSurface)? = nil,
+                installedActivation: MemoryV1AppActivation? = nil,
+                runtimeInstalledTransport: MemoryV1AppTransportConfiguration? = nil) {
         self.projectSurface = projectSurface ?? ProjectStateBridgeFactory.makeStudioBridge()
+        self.installedActivation = installedActivation
+        self.runtimeInstalledTransport = runtimeInstalledTransport
     }
 
+    /// Binds only the exact already-open Home authority, never runtime journal/SQLite or another factory.
     public func bootstrap() async {
+        guard !isShuttingDown else { return }
         await memory.start()
+        guard !isShuttingDown else { memory.shutdown(); return }
+        await activateInstalledMemoryIfTrusted()
         refreshFleet()
         await refreshProjectState()
+    }
+
+    private func activateInstalledMemoryIfTrusted() async {
+        if let installedActivation {
+            do {
+                try installedMemory.activate(
+                    appOwnedContainer: memory.appOwnedMemoryAuthority,
+                    trusted: installedActivation
+                )
+            } catch {
+                AndromedaMemoryLogger.core.error("memory_check state=not_ready")
+            }
+            return
+        }
+
+        guard let config = runtimeInstalledTransport,
+              let container = memory.appOwnedMemoryAuthority,
+              let endpoint = config.endpoint else {
+            return
+        }
+
+        do {
+            guard let storeID = try config.resolveStoreID(memory.persistedStoreURL) else {
+                AndromedaMemoryLogger.core.info("memory_check state=not_ready reason=store_unprovisioned")
+                return
+            }
+
+            let build = try config.resolveRunningBuild()
+            let launchID = config.makeLaunchID()
+            let identity = MemoryV1InstalledIdentity(
+                pin: MemoryV1InstalledPin(build: build, storeID: storeID),
+                launchID: launchID
+            )
+            let session = MemoryV1InstalledSession(
+                authenticatedPrincipalID: UUID(),
+                grant: .syntheticExercise
+            )
+            let activation = MemoryV1AppActivation(
+                runningIdentity: identity,
+                session: session,
+                telemetry: { event in
+                    AndromedaMemoryLogger.core.info(
+                        "memory_check_event operation=\(event.operation.rawValue, privacy: .public)"
+                    )
+                }
+            )
+            try installedMemory.activate(appOwnedContainer: container, trusted: activation)
+
+            let server = MemoryV1UnixServer(
+                endpoint: endpoint,
+                launchID: launchID,
+                handler: installedMemory
+            )
+            try await server.start()
+            guard !isShuttingDown else {
+                await server.stop()
+                return
+            }
+            installedTransportServer = server
+            installedMemory.attachTransportStop { [weak server] in
+                await server?.stop()
+            }
+            AndromedaMemoryLogger.core.info("memory_check transport=ready")
+        } catch {
+            if let server = installedTransportServer {
+                await server.stop()
+                installedTransportServer = nil
+            }
+            if installedMemory.state != .notReady {
+                await installedMemory.shutdown()
+            }
+            AndromedaMemoryLogger.core.error("memory_check state=not_ready")
+        }
+    }
+
+    /// Stops transport admission and joins installed work before releasing this app's store references.
+    public func shutdown() async {
+        isShuttingDown = true
+        await installedMemory.shutdown()
+        installedTransportServer = nil
+        memory.shutdown()
     }
 
     /// 📡 Fleet pulse + async `project.state.list` (footer Refresh).

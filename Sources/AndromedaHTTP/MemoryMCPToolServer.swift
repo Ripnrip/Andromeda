@@ -1,164 +1,245 @@
 import AndromedaDomain
 import AndromedaMemory
 import AndromedaTools
-import CryptoKit
 import Foundation
 
-/// Provider-neutral `memory.*` MCP capabilities backed by the canonical journal and SQLite hot store.
+/// Provider-neutral memory capabilities. Authentication is enforced by MCPRoute;
+/// this server additionally requires a trusted configured endpoint authority.
 public actor MemoryMCPToolServer: MCPToolServing {
     public static let storeTool = "memory.store"
     public static let recallTool = "memory.recall"
+    public static let journalTool = "memory.journal"
+    public static let sessionDumpTool = "memory.session_dump"
+    public static let inferWriteTool = "infer.write"
 
-    /// Stable shared project scope so default `project` privacy remains recallable across agents.
+    /// Legacy product identifier retained for source compatibility, never an implicit authority grant.
     public static let sharedProjectID = ProjectID(
         rawValue: UUID(uuidString: "a11d0000-1111-4000-8000-000000000001")!
     )
 
     private static let maxRecallLimit = 100
     private let runtime: MemoryRuntime
+    private let principal: MemoryCapabilityPrincipal?
 
-    public init(runtime: MemoryRuntime) { self.runtime = runtime }
+    /// Missing principal deliberately fails closed while leaving unrelated MCP tools usable.
+    public init(runtime: MemoryRuntime, principal: MemoryCapabilityPrincipal? = nil) {
+        self.runtime = runtime
+        self.principal = principal
+    }
 
-    /// Advertises universal read/write capabilities without database or provider brands.
-    public func listTools() -> [ToolDefinition] { [Self.storeDefinition, Self.recallDefinition] }
+    /// Advertises real write/recall dispatch; the deprecated infer alias is accepted but not promoted.
+    public func listTools() -> [ToolDefinition] {
+        [Self.writeDefinition(.episodic), Self.writeDefinition(.journal),
+         Self.writeDefinition(.sessionDump), Self.recallDefinition]
+    }
 
-    /// Validates portable MCP arguments and invokes the append-first memory runtime.
+    /// Includes the hidden compatibility alias so composition does not depend on menu advertisement.
+    public nonisolated static func supports(_ name: String) -> Bool {
+        name == recallTool || WriteKind(capability: name) != nil
+    }
+
+    /// Validates finite inputs and invokes the append-first runtime without reflecting raw diagnostics.
     public func callTool(name: String, arguments: [String: JSONValue]) async -> ToolCallResult {
         do {
-            switch name {
-            case Self.storeTool:
-                return try await store(arguments)
-            case Self.recallTool:
-                return try await recall(arguments)
-            default:
-                return ToolCallResult(text: "Unknown memory capability: \(name)", isError: true)
+            guard Self.supports(name) else { throw MemoryCapabilityFailure.unknownCapability }
+            try Task.checkCancellation()
+            guard let principal else { throw MemoryCapabilityFailure.authorityUnavailable }
+            try principal.authorizeAttribution(try Self.optionalString("agent_id", in: arguments, maxBytes: 128))
+            if let writeKind = WriteKind(capability: name) {
+                return try await store(arguments, principal: principal, writeKind: writeKind)
             }
+            return try await recall(arguments, principal: principal)
         } catch {
-            return ToolCallResult(text: "Memory capability failed: \(error.localizedDescription)", isError: true)
+            return ToolCallResult(text: MemoryCapabilityFailure.classify(error).rawValue, isError: true)
         }
     }
 
-    /// Stores agent-authored memory with explicit provenance and replay-safe idempotency.
-    private func store(_ arguments: [String: JSONValue]) async throws -> ToolCallResult {
-        let content = try requiredString("content", in: arguments)
-        let agentID = try requiredString("agent_id", in: arguments)
-        let privacy = PrivacyLevel(rawValue: arguments["privacy"]?.stringValue ?? "project") ?? .project
-        let callerKey = arguments["idempotency_key"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let idempotencyKey = Self.namespacedIdempotencyKey(agentID: agentID, callerKey: callerKey)
+    /// Persists dispatch-selected kind/provenance in existing metadata fields, never caller-selected attribution.
+    private func store(
+        _ arguments: [String: JSONValue],
+        principal: MemoryCapabilityPrincipal,
+        writeKind: WriteKind
+    ) async throws -> ToolCallResult {
+        try Self.validateKeys(arguments, allowed: ["content", "agent_id", "idempotency_key", "kind", "privacy", "tags"])
+        let content = try Self.requiredString("content", in: arguments, maxBytes: 262_144)
+        let privacy = try Self.privacy("privacy", in: arguments)
+        let callerKey = try Self.optionalString("idempotency_key", in: arguments, maxBytes: 512)
+        if let callerKey, callerKey.isEmpty { throw MemoryCapabilityFailure.invalidArguments }
+        let semanticKind = try Self.optionalString("kind", in: arguments, maxBytes: 64)
+        let tags = try Self.tags(in: arguments) + writeKind.tags
         let response = try await runtime.remember(RememberIntent(
-            scope: Self.scope(privacy: privacy, agentID: agentID),
-            source: .init(subsystem: "mcp", actor: agentID, label: "authenticated-agent"),
+            scope: principal.writeScope,
+            source: .init(subsystem: "mcp", actor: principal.authorityID, label: writeKind.capability),
             content: content,
-            kind: MemoryKind(rawValue: arguments["kind"]?.stringValue ?? "note") ?? .note,
+            kind: MemoryKind(rawValue: semanticKind ?? "note") ?? .note,
             privacyLevel: privacy,
-            tags: arguments["tags"]?.arrayValue?.compactMap(\.stringValue) ?? [],
-            idempotencyKey: idempotencyKey
-        ))
-        return try encoded(response)
-    }
-
-    /// Recalls shared memory up to the caller's explicit privacy ceiling.
-    private func recall(_ arguments: [String: JSONValue]) async throws -> ToolCallResult {
-        let privacyCeiling = PrivacyLevel(rawValue: arguments["privacy_ceiling"]?.stringValue ?? "project") ?? .project
-        let agentID: String?
-        if privacyCeiling == .private {
-            agentID = try requiredString("agent_id", in: arguments)
-        } else {
-            agentID = arguments["agent_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let response = try await runtime.recall(RecallRequest(
-            query: try requiredString("query", in: arguments),
-            purpose: arguments["purpose"]?.stringValue,
-            scope: Self.scope(privacy: privacyCeiling, agentID: agentID),
-            privacyCeiling: privacyCeiling,
-            resultLimit: try Self.positiveLimit(arguments["limit"], default: 5)
-        ))
-        return try encoded(response)
-    }
-
-    /// Builds a recallable scope: shared project for public/project, plus agent session for private.
-    private static func scope(privacy: PrivacyLevel, agentID: String?) -> EventScope {
-        switch privacy {
-        case .public, .project:
-            return EventScope(projectID: sharedProjectID)
-        case .private:
-            let identity = agentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let sessionID = SessionID(rawValue: deterministicUUID(namespace: "mcp.memory.private", name: identity))
-            return EventScope(projectID: sharedProjectID, sessionID: sessionID)
-        }
-    }
-
-    /// Namespaces caller keys by agent so journal-wide dedupe cannot cross agent boundaries.
-    private static func namespacedIdempotencyKey(agentID: String, callerKey: String?) -> IdempotencyKey {
-        let suffix: String
-        if let callerKey, !callerKey.isEmpty {
-            suffix = callerKey
-        } else {
-            suffix = UUID().uuidString
-        }
-        return IdempotencyKey(rawValue: "mcp.memory.store:\(agentID):\(suffix)")
-    }
-
-    /// Validates finite, integral, positive limits before `Int` conversion so oversized JSON numbers cannot trap.
-    private static func positiveLimit(_ value: JSONValue?, default defaultValue: Int) throws -> Int {
-        guard let raw = value?.numberValue else { return defaultValue }
-        guard raw.isFinite,
-              raw >= 1,
-              raw <= Double(maxRecallLimit),
-              raw.rounded(.towardZero) == raw
-        else {
-            throw MemoryMCPError.invalidArgument(
-                "'limit' must be a positive integer between 1 and \(maxRecallLimit)."
+            tags: tags,
+            metadata: [
+                "write_kind": writeKind.rawValue,
+                "provenance": writeKind.capability,
+                "capability": writeKind.capability,
+            ],
+            idempotencyKey: Self.namespacedIdempotencyKey(
+                principal: principal, writeKind: writeKind, callerKey: callerKey
             )
-        }
+        ))
+        // No post-commit cancellation check: an acknowledged append must not be relabeled as cancelled.
+        return try Self.encoded(response)
+    }
+
+    /// Defaults absent/unknown ceilings to private and derives all scope from the configured principal.
+    private func recall(
+        _ arguments: [String: JSONValue], principal: MemoryCapabilityPrincipal
+    ) async throws -> ToolCallResult {
+        try Self.validateKeys(arguments, allowed: ["query", "purpose", "agent_id", "limit", "privacy_ceiling"])
+        let ceiling = try Self.privacy("privacy_ceiling", in: arguments)
+        let response = try await runtime.recall(RecallRequest(
+            query: try Self.requiredString("query", in: arguments, maxBytes: 8_192),
+            purpose: try Self.optionalString("purpose", in: arguments, maxBytes: 512),
+            scope: principal.recallScope(ceiling: ceiling),
+            privacyCeiling: ceiling,
+            resultLimit: try Self.positiveLimit(arguments["limit"])
+        ))
+        return try Self.encoded(response)
+    }
+
+    /// Preserves the legacy store prefix for safe conflict admission while binding its identity component
+    /// to trusted authority. A scope/provenance change conflicts rather than silently duplicating an old key.
+    private static func namespacedIdempotencyKey(
+        principal: MemoryCapabilityPrincipal, writeKind: WriteKind, callerKey: String?
+    ) -> IdempotencyKey {
+        IdempotencyKey(rawValue: "\(writeKind.idempotencyNamespace):\(principal.authorityID):\(callerKey ?? UUID().uuidString)")
+    }
+
+    /// Missing/unknown wire privacy is private; a structured value is invalid rather than silently trusted.
+    private static func privacy(_ key: String, in arguments: [String: JSONValue]) throws -> PrivacyLevel {
+        let value = try optionalString(key, in: arguments, maxBytes: 64)
+        return PrivacyLevel(rawValue: value ?? "private") ?? .private
+    }
+
+    /// Rejects nonnumeric, fractional, nonfinite and excessive limits before conversion to Int.
+    private static func positiveLimit(_ value: JSONValue?) throws -> Int {
+        guard let value else { return 5 }
+        guard let raw = value.numberValue, raw.isFinite, raw >= 1,
+              raw <= Double(maxRecallLimit), raw.rounded(.towardZero) == raw
+        else { throw MemoryCapabilityFailure.invalidArguments }
         return Int(raw)
     }
 
-    /// Derives a stable UUID from an agent identity string for private session scoping.
-    private static func deterministicUUID(namespace: String, name: String) -> UUID {
-        let digest = SHA256.hash(data: Data("\(namespace)\u{0}\(name)".utf8))
-        var bytes = Array(digest.prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return UUID(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11],
-            bytes[12], bytes[13], bytes[14], bytes[15]
-        ))
+    /// Validates optional strings with fixed byte budgets before persistence or scope checks.
+    private static func optionalString(
+        _ key: String, in arguments: [String: JSONValue], maxBytes: Int
+    ) throws -> String? {
+        guard let raw = arguments[key] else { return nil }
+        guard let value = raw.stringValue, value.utf8.count <= maxBytes else {
+            throw MemoryCapabilityFailure.invalidArguments
+        }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Rejects missing or blank strings before they reach persistence.
-    private func requiredString(_ key: String, in arguments: [String: JSONValue]) throws -> String {
-        guard let value = arguments[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
-            throw MemoryMCPError.invalidArgument("'\(key)' is required and must not be blank.")
+    /// Rejects absent/blank required strings with a finite, payload-free error code.
+    private static func requiredString(
+        _ key: String, in arguments: [String: JSONValue], maxBytes: Int
+    ) throws -> String {
+        guard let value = try optionalString(key, in: arguments, maxBytes: maxBytes), !value.isEmpty else {
+            throw MemoryCapabilityFailure.invalidArguments
         }
         return value
     }
 
-    /// Encodes runtime receipts and provenance as portable JSON text content.
-    private func encoded(_ value: some Encodable) throws -> ToolCallResult {
-        ToolCallResult(text: String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+    /// Rejects malformed or excessive tags instead of dropping values and accepting a partial intent.
+    private static func tags(in arguments: [String: JSONValue]) throws -> [String] {
+        guard let raw = arguments["tags"] else { return [] }
+        guard let values = raw.arrayValue, values.count <= 64 else { throw MemoryCapabilityFailure.invalidArguments }
+        return try values.map { value in
+            guard let tag = value.stringValue, tag.utf8.count <= 256 else {
+                throw MemoryCapabilityFailure.invalidArguments
+            }
+            return tag
+        }
     }
 
-    private static let storeDefinition = ToolDefinition(name: storeTool, description: "Store shared memory for any authenticated agent.", inputSchema: .object([
-        "type": .string("object"), "properties": .object([
-            "content": .object(["type": .string("string")]), "agent_id": .object(["type": .string("string")]),
-            "idempotency_key": .object(["type": .string("string")]), "kind": .object(["type": .string("string")]),
-            "privacy": .object(["type": .string("string")]), "tags": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
-        ]), "required": .array([.string("content"), .string("agent_id")]),
-    ]))
+    /// Forbids raw scope/source/metadata smuggling; dispatch owns canonical identity and provenance.
+    private static func validateKeys(_ arguments: [String: JSONValue], allowed: Set<String>) throws {
+        guard arguments.keys.allSatisfy({ allowed.contains($0) }) else {
+            throw MemoryCapabilityFailure.invalidArguments
+        }
+    }
 
-    private static let recallDefinition = ToolDefinition(name: recallTool, description: "Recall shared memory for any authenticated agent.", inputSchema: .object([
+    /// Uses Codable and a fixed wire-byte budget; encoding/output failures remain finite at the outer boundary.
+    /// The runtime owns historical record loading; this guard limits transport, not its internal store scan.
+    private static func encoded(_ value: some Encodable) throws -> ToolCallResult {
+        let data = try JSONEncoder().encode(value)
+        guard data.count <= 4 * 1024 * 1024 else { throw MemoryCapabilityFailure.responseTooLarge }
+        return ToolCallResult(text: String(decoding: data, as: UTF8.self))
+    }
+
+    /// Mirrors the seeded CurtainWriteKind raw vocabulary without adding a dependency on a different package.
+    private enum WriteKind: String, Sendable {
+        case episodic
+        case journal
+        case sessionDump
+        case inferAliasDeprecated
+
+        /// Resolves only the explicitly supported MCP dispatch names, not substrings or arbitrary aliases.
+        init?(capability: String) {
+            switch capability {
+            case MemoryMCPToolServer.storeTool: self = .episodic
+            case MemoryMCPToolServer.journalTool: self = .journal
+            case MemoryMCPToolServer.sessionDumpTool: self = .sessionDump
+            case MemoryMCPToolServer.inferWriteTool: self = .inferAliasDeprecated
+            default: return nil
+            }
+        }
+
+        /// Keeps the original ingress capability as canonical provenance, including the deprecated alias.
+        var capability: String {
+            switch self {
+            case .episodic: MemoryMCPToolServer.storeTool
+            case .journal: MemoryMCPToolServer.journalTool
+            case .sessionDump: MemoryMCPToolServer.sessionDumpTool
+            case .inferAliasDeprecated: MemoryMCPToolServer.inferWriteTool
+            }
+        }
+
+        /// Retains existing store keys, with explicit independent namespaces for newly implemented aliases.
+        var idempotencyNamespace: String {
+            switch self {
+            case .episodic: "mcp.memory.store"
+            case .journal: "mcp.memory.journal"
+            case .sessionDump: "mcp.memory.sessionDump"
+            case .inferAliasDeprecated: "mcp.memory.inferAliasDeprecated"
+            }
+        }
+
+        /// Adds compatibility tags while preserving the distinct, case-sensitive write_kind metadata value.
+        var tags: [String] {
+            switch self {
+            case .episodic: []
+            case .journal: ["journal"]
+            case .sessionDump: ["session-dump"]
+            case .inferAliasDeprecated: ["infer-write"]
+            }
+        }
+    }
+
+    /// Defines real memory writes with default-private semantics and optional legacy identity assertion.
+    private static func writeDefinition(_ kind: WriteKind) -> ToolDefinition {
+        ToolDefinition(name: kind.capability, description: "Store memory for the configured endpoint authority. Missing or unknown privacy is private.", inputSchema: .object([
+            "type": .string("object"), "properties": .object([
+                "content": .object(["type": .string("string")]), "agent_id": .object(["type": .string("string")]),
+                "idempotency_key": .object(["type": .string("string")]), "kind": .object(["type": .string("string")]),
+                "privacy": .object(["type": .string("string")]),
+                "tags": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
+            ]), "required": .array([.string("content")]), "additionalProperties": .bool(false),
+        ]))
+    }
+
+    private static let recallDefinition = ToolDefinition(name: recallTool, description: "Recall memory within the configured authority. Missing or unknown privacy ceiling is private.", inputSchema: .object([
         "type": .string("object"), "properties": .object([
             "query": .object(["type": .string("string")]), "purpose": .object(["type": .string("string")]),
             "agent_id": .object(["type": .string("string")]),
             "limit": .object(["type": .string("number")]), "privacy_ceiling": .object(["type": .string("string")]),
-        ]), "required": .array([.string("query")]),
+        ]), "required": .array([.string("query")]), "additionalProperties": .bool(false),
     ]))
-}
-
-private enum MemoryMCPError: LocalizedError {
-    case invalidArgument(String)
-    var errorDescription: String? { if case let .invalidArgument(message) = self { message } else { nil } }
 }

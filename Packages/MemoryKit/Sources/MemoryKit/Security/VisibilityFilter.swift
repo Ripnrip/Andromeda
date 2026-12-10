@@ -48,6 +48,20 @@ public enum PipelineTarget: Sendable, Equatable, CaseIterable {
 /// 🎭 VisibilityFilter - Discerns dynamic visibility, redacts secrets, and gates pipelines on-device
 public enum VisibilityFilter: Sendable {
 
+    /// Match complete assignments, including quoted values and JSON-style keys.
+    /// Consume configuration-name prefixes without a leading word boundary: underscore is
+    /// a word character, and baseline sensitive-suffix recognition must remain fail-closed.
+    /// Classification and redaction share this pattern so quoting cannot bypass either gate.
+    private static var keyedSecretPattern: String {
+        #"(?i)[a-z0-9_-]*(password|passwd|api[_-]?key|client[_-]?secret|client[_-]?id)\b["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s'"]+)"#
+    }
+
+    /// GitHub tokens and a bare bearer secret. A computed compile-time literal cannot be dropped by `try?`.
+    /// A lone "Bearer" word does not match: whitespace and a token of at least 16 characters are required.
+    private static var forcedCredential: Regex<Substring> {
+        #/(?i)ghp_[a-z0-9]{16,}|github_pat_[a-z0-9_]{16,}|bearer[ \t]+[a-z0-9._~+/=-]{16,}/#
+    }
+
     // 🌟 Sensitive credential regex patterns — computed (Regex is non-Sendable; avoid static let)
     private static var sensitiveRegexes: [Regex<AnyRegexOutput>] {
         [
@@ -56,7 +70,7 @@ public enum VisibilityFilter: Sendable {
             #"sk-[a-zA-Z0-9_-]{20,}"#,
             #"xox[baprs]-[0-9a-zA-Z]{10,}"#,
             #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
-            #"(?i)(password|passwd|api_key|client_secret|client_id)\s*[:=]\s*[^\s'\"]+"#
+            keyedSecretPattern
         ].compactMap { try? Regex($0) }
     }
 
@@ -67,12 +81,14 @@ public enum VisibilityFilter: Sendable {
             #"(?i)#cloak\b"#,
             #"(?i)\bcloak\b"#,
             #"(?i)\[secrets?\]"#,
-            #"(?i)#secrets?\b"#
+            #"(?i)#secrets?\b"#,
+            #"(?i)\[credentials?\]"#,
+            #"(?i)#credentials?\b"#
         ].compactMap { try? Regex($0) }
     }
 
     /// 🌟 Determine dynamic visibility class based on narrative content, suggested visibility, and tags.
-    /// Cloak tags, secrets tags, or credential patterns force `internal`.
+    /// Cloak, secret, and credential markers or assignments force `internal`, including in tags.
     public static func determineVisibility(
         for narrative: String,
         suggestedVisibility: String = "private",
@@ -83,16 +99,21 @@ public enum VisibilityFilter: Sendable {
             return VisibilityClass.internal.rawValue
         }
 
-        // 2. Narrative cloak / secrets markers → internal
+        // 2. Treat tag payloads as content too; metadata must not bypass the narrative gate.
+        let content = [narrative] + tags
         for pattern in cloakPatterns {
-            if (try? pattern.firstMatch(in: narrative)) != nil {
+            if content.contains(where: { (try? pattern.firstMatch(in: $0)) != nil }) {
                 return VisibilityClass.internal.rawValue
             }
         }
 
-        // 3. Credential / secret patterns in narrative → internal
+        // 3. Credential / secret patterns in narrative or tags → internal.
+        // The compile-time token pattern is checked on its own so it cannot disappear from the `try?` list.
+        if content.contains(where: { $0.firstMatch(of: forcedCredential) != nil }) {
+            return VisibilityClass.internal.rawValue
+        }
         for pattern in sensitiveRegexes {
-            if (try? pattern.firstMatch(in: narrative)) != nil {
+            if content.contains(where: { (try? pattern.firstMatch(in: $0)) != nil }) {
                 return VisibilityClass.internal.rawValue
             }
         }
@@ -104,7 +125,7 @@ public enum VisibilityFilter: Sendable {
 
     /// 🌟 Redact sensitive credentials/API keys from narrative text with poetic placeholders
     public static func redactSensitiveData(in narrative: String) -> String {
-        var redactedNarrative = narrative
+        var redactedNarrative = narrative.replacing(forcedCredential, with: "[🔒 REDACTED SECRET]")
 
         let literalReplacements: [(String, String)] = [
             (#"AKIA[0-9A-Z]{16}"#, "[🔒 REDACTED AWS ACCESS KEY]"),
@@ -122,16 +143,10 @@ public enum VisibilityFilter: Sendable {
             }
         }
 
-        // ✨ Sweep keyed secrets (api_key: foo → [🔒 REDACTED SECRET]).
-        // Full-match replace only — never leave `key:=value` shape or the while-loop rematches forever.
-        if let keyedSecretRegex = try? Regex(
-            #"(?i)(password|passwd|api_key|client_secret|client_id)\s*[:=]\s*[^\s'\"]+"#
-        ) {
-            var guardRails = 0
-            while let match = try? keyedSecretRegex.firstMatch(in: redactedNarrative), guardRails < 64 {
-                redactedNarrative.replaceSubrange(match.range, with: "[🔒 REDACTED SECRET]")
-                guardRails += 1
-            }
+        // Replace all original assignments in one pass, without rematching inserted placeholders
+        // or silently leaving credentials after an arbitrary replacement-count limit.
+        if let keyedSecretRegex = try? Regex(keyedSecretPattern) {
+            redactedNarrative = redactedNarrative.replacing(keyedSecretRegex, with: "[🔒 REDACTED SECRET]")
         }
 
         return redactedNarrative
@@ -199,9 +214,11 @@ public enum VisibilityFilter: Sendable {
     /// 🎨 Tag array harbors cloak or secrets? The cloak wins.
     private static func tagsContainCloakOrSecrets(_ tags: [String]) -> Bool {
         tags.contains { tag in
-            let normalized = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let markerDelimiters = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "#[]"))
+            let normalized = tag.trimmingCharacters(in: markerDelimiters).lowercased()
             if normalized == "cloak" || normalized.contains("cloak") { return true }
             if normalized == "secret" || normalized == "secrets" { return true }
+            if normalized == "credential" || normalized == "credentials" { return true }
             return false
         }
     }

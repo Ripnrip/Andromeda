@@ -19,10 +19,18 @@ public struct MCPConfiguration: Sendable, Equatable {
     /// VM↔Andromeda credential — upstream tokens never leave the host.
     public let bearerToken: String
     public let tools: ToolsBrokerConfiguration
+    /// One authority for all holders of this credential. Nil disables memory calls, not unrelated tools.
+    public let memoryPrincipal: MemoryCapabilityPrincipal?
 
-    public init(bearerToken: String, tools: ToolsBrokerConfiguration) {
+    /// Adds explicit memory authority without deriving it from a secret, environment or caller agent_id.
+    public init(
+        bearerToken: String,
+        tools: ToolsBrokerConfiguration,
+        memoryPrincipal: MemoryCapabilityPrincipal? = nil
+    ) {
         self.bearerToken = bearerToken
         self.tools = tools
+        self.memoryPrincipal = memoryPrincipal
     }
 }
 
@@ -97,6 +105,7 @@ public struct AndromedaRuntimeServer: Sendable {
         operationalStoreURL: URL? = nil,
         vaultDirectoryURL: URL? = nil,
         qdrantBaseURL: URL = URL(string: "http://localhost:6333")!,
+        currentProjectionRecord: ProjectionRuntime.CurrentMemoryResolver? = nil,
         lettaIngress: (any LettaIngressHandling)? = nil,
         logger: Logger = Logger(label: "andromeda.runtime")
     ) throws {
@@ -113,7 +122,9 @@ public struct AndromedaRuntimeServer: Sendable {
             sinks: [markdownSink, qdrantSink],
             queue: DurableRetryQueue(
                 fileURL: journalFileURL.deletingPathExtension().appendingPathExtension("retry.jsonl")
-            )
+            ),
+            // Queued snapshots and derived rows are not continuing export authority.
+            currentRecord: currentProjectionRecord
         )
         self.init(
             configuration: configuration,
@@ -134,12 +145,24 @@ public struct AndromedaRuntimeServer: Sendable {
         )
     }
 
+    /// Constructs the same production memory dispatcher with injected non-memory tools for offline testing.
+    /// No credential or upstream access occurs here; missing configuration means no MCP surface.
+    public func makeMCPToolServer(otherTools: any MCPToolServing) -> (any MCPToolServing)? {
+        guard let mcp = configuration.mcp else { return nil }
+        return MemoryCapabilityToolRouter(
+            memory: MemoryMCPToolServer(runtime: memoryRuntime, principal: mcp.memoryPrincipal),
+            otherTools: otherTools
+        )
+    }
+
+    /// Registers health and the authenticated MCP door, never the legacy unauthenticated dashboard/list.
     public func makeApplication() -> Application<RouterResponder<BasicRequestContext>> {
         let router = RuntimeRouter(
             healthProvider: RuntimeHealthService(server: self),
             memoryRuntime: memoryRuntime
         ).build()
-        DashboardRoute(memoryRuntime: memoryRuntime).register(on: router)
+        // DashboardRoute includes a caller-scoped memory list and is intentionally not mounted.
+        // Its future return requires the same trusted-principal contract as MCP, not a second raw door.
         // Power lease status endpoint — returns current lease state as JSON.
         // P1 security: when MCP bearer token is configured, gate the detailed
         // view behind it. Unauthenticated requests get a redacted aggregate
@@ -193,20 +216,18 @@ public struct AndromedaRuntimeServer: Sendable {
                 secrets: MacOSKeychainSecretProvider(),
                 http: URLSessionUpstreamHTTP()
             )
-            var capabilityServers: [any MCPToolServing] = [
-                MemoryMCPToolServer(runtime: memoryRuntime),
-                broker,
-            ]
-            if let lettaIngress {
-                capabilityServers.append(LettaIngressMCPToolServer(handler: lettaIngress))
-                logger.info("memory ingress hosted by this serve process (memory.ingress)")
+            if lettaIngress != nil {
+                // The legacy adapter accepts caller-selected agent attribution and has no
+                // trusted-principal seam. Do not mount it as an alternate memory authority.
+                logger.warning("memory ingress unavailable", metadata: ["code": .string("principal_binding_required")])
             }
-            let universalTools = CompositeMCPToolServer(servers: capabilityServers)
-            MCPRoute(
-                broker: universalTools,
-                auth: MCPBearerAuth(token: mcp.bearerToken),
-                serverVersion: configuration.version
-            ).register(on: router)
+            if let universalTools = makeMCPToolServer(otherTools: broker) {
+                MCPRoute(
+                    broker: universalTools,
+                    auth: MCPBearerAuth(token: mcp.bearerToken),
+                    serverVersion: configuration.version
+                ).register(on: router)
+            }
         }
         registerControlPlane(on: router)
         let app = Application(
@@ -259,7 +280,7 @@ public struct AndromedaRuntimeServer: Sendable {
         )
         _ = try await memoryRuntime.rebuildOperationalStoreFromJournal()
         // Drain any projection retries that survived a previous run.
-        await drainProjectionRetries(reason: "startup")
+        await drainProjectionRetries(reason: .startup)
         // Write initial power status snapshot so `andromeda doctor` sees us.
         await powerCoordinator.writeStatusSnapshot()
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -301,30 +322,45 @@ public struct AndromedaRuntimeServer: Sendable {
         while !Task.isCancelled {
             try await Task.sleep(for: Self.retryDrainInterval)
             if Task.isCancelled { break }
-            await drainProjectionRetries(reason: "periodic")
+            await drainProjectionRetries(reason: .periodic)
         }
     }
 
-    private func drainProjectionRetries(reason: String) async {
+    /// Bounds the reason vocabulary so server telemetry cannot accidentally accept a payload-derived label.
+    private enum RetryDrainReason: String {
+        case startup
+        case periodic
+    }
+
+    /// Records finite failure classifications; cancellation never renders an arbitrary backend description.
+    private func drainProjectionRetries(reason: RetryDrainReason) async {
         do {
-            let outcomes = try await projectionRuntime.retryPending()
-            if !outcomes.isEmpty {
-                let recovered = outcomes.filter { $0.newReceipt.status == .committed }.count
+            let pass = try await projectionRuntime.retryPendingPass()
+            let outcomes = pass.outcomes
+            let summary = pass.summary
+            if summary.considered > 0 || summary.state != .completed {
+                let recovered = outcomes.filter { $0.disposition == .committed }.count
+                let blocked = outcomes.filter { if case .blocked = $0.disposition { return true }; return false }.count
                 logger.info(
-                    "Drained projection retry queue",
+                    "Projection retry pass completed; retained work is not delivery success",
                     metadata: [
-                        "reason": .string(reason),
-                        "attempted": .stringConvertible(outcomes.count),
+                        "reason": .string(reason.rawValue),
+                        "attempted": .stringConvertible(summary.attempted),
                         "recovered": .stringConvertible(recovered),
+                        "blocked": .stringConvertible(blocked),
+                        "retained": .stringConvertible(summary.retained),
+                        "state": .string(summary.state.rawValue),
                     ]
                 )
             }
+        } catch is CancellationError {
+            logger.info("Projection retry drain cancelled", metadata: ["reason": .string(reason.rawValue)])
         } catch {
             logger.warning(
                 "Projection retry drain failed",
                 metadata: [
-                    "reason": .string(reason),
-                    "error": .string(error.localizedDescription),
+                    "reason": .string(reason.rawValue),
+                    "code": .string(MemoryCapabilityFailure.classify(error).rawValue),
                 ]
             )
         }

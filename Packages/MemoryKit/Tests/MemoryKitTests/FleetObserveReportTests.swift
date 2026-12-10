@@ -85,6 +85,7 @@ struct FleetObserveReportTests {
         var base: [String: LaunchObservation] = [
             "com.multibrain.nightly": LaunchObservation(isLoaded: true, isRunning: false, lastExitStatus: 0),
             "com.multibrain.letta": LaunchObservation(isLoaded: true, isRunning: true, pid: 1),
+            "com.andromeda.letta-oauth-keepalive": LaunchObservation(isLoaded: true, isRunning: true, pid: 5),
             "com.multibrain.letta-bridge": LaunchObservation(isLoaded: true, isRunning: true, pid: 2),
             "com.multibrain.letta-shim": LaunchObservation(isLoaded: true, isRunning: true, pid: 3),
             "com.multibrain.index-server": LaunchObservation(isLoaded: true, isRunning: true, pid: 4),

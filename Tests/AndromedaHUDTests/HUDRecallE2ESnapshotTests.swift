@@ -14,9 +14,12 @@ import MemoryKit
 ///   live vault ripgrep) → `applyOutcome` → `HUDView` render → pixel snapshot.
 ///
 /// Determinism: the store is `SwiftDataContainer.createInMemory()`, the vault
-/// fallback is disabled (`vaultURL: nil`), and recalled rows render only
-/// `narrative` / source / project (no dates, scores, or ids). Same input →
-/// same pixels on every host.
+/// is unconfigured (`vaultURL: nil`), and the semantic index is a fixed
+/// unavailable probe — not a live server. An unconfigured vault and an
+/// unavailable index are degraded sources, so a zero-hit recall renders the
+/// incomplete-search sentence rather than a healthy no-match. Recalled rows
+/// render only `narrative` / source / project (no dates, scores, or ids).
+/// Same input → same pixels on every host.
 ///
 /// Record: `SNAPSHOT_TESTING_RECORD=1 swift test --filter HUDRecallE2ESnapshotTests`
 @Suite("Andromeda HUD E2E Snapshots")
@@ -35,7 +38,8 @@ struct HUDRecallE2ESnapshotTests {
             container: container,
             vaultURL: nil,
             processRunner: LocalProcessRunner(),
-            ripgrepExecutable: "/opt/homebrew/bin/rg"
+            ripgrepExecutable: "/opt/homebrew/bin/rg",
+            ladybugSearch: UnavailableSemanticIndex()
         )
         let model = HUDModel(
             projectSurface: InMemoryProjectStateStore(),
@@ -65,15 +69,17 @@ struct HUDRecallE2ESnapshotTests {
         #expect(hits.count == 1)
         #expect(hits.first?.narrative.contains("floating memory bar") == true)
         #expect(hits.first?.source == .hotStore)
+        #expect(model.activationFeedback == "Vault: degraded. Semantic: degraded.")
+        #expect(model.activationFeedback?.contains(UnavailableSemanticIndex.marker) != true)
 
         withSnapshotTesting(record: recordMode) {
             let view = HUDView(isExpanded: true, searchQuery: "recall andromeda", model: model)
                 .padding()
-                .frame(width: 400, height: 240)
+                .frame(width: 400, height: 280)
                 .environment(\.colorScheme, .dark)
 
             let hostingView = NSHostingView(rootView: view)
-            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 240)
+            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 280)
             assertSnapshot(of: hostingView, as: .image, named: "Dark_E2E_Recalled")
         }
     }
@@ -93,16 +99,18 @@ struct HUDRecallE2ESnapshotTests {
             Issue.record("Expected .empty, got \(String(describing: model.lastOutcome))")
             return
         }
-        #expect(message.contains("No memories matched"))
+        #expect(message == "Memory search incomplete. Vault: degraded. Semantic: degraded.")
+        #expect(!message.contains("No memories matched"))
+        #expect(!message.contains(UnavailableSemanticIndex.marker))
 
         withSnapshotTesting(record: recordMode) {
             let view = HUDView(isExpanded: true, searchQuery: "recall nonexistent-needle-zzz", model: model)
                 .padding()
-                .frame(width: 400, height: 200)
+                .frame(width: 400, height: 260)
                 .environment(\.colorScheme, .dark)
 
             let hostingView = NSHostingView(rootView: view)
-            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
+            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 260)
             assertSnapshot(of: hostingView, as: .image, named: "Dark_E2E_Empty")
         }
     }
@@ -165,5 +173,14 @@ struct HUDRecallE2ESnapshotTests {
             return
         }
         #expect(hits.first?.visibility == VisibilityClass.internal.rawValue)
+    }
+}
+
+/// Hermetic semantic source. A live index would make these pixels depend on whatever is listening.
+private struct UnavailableSemanticIndex: LadybugVectorSearching {
+    static let marker = "synthetic-index-unavailable"
+
+    func search(text: String, k: Int) async -> LadybugSearchOutcome {
+        LadybugSearchOutcome(hits: [], degraded: true, reason: Self.marker)
     }
 }

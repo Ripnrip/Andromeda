@@ -6,20 +6,23 @@ import Foundation
 public actor MemoryRuntime {
     private static let operationalSinkID = "memory.operational.sqlite"
     private static let operationalSchemaVersion = "memory.operational.v1"
+    /// A century of day-granularity recall is supported; larger windows are invalid, not clamped.
+    public static let maximumRecencyWindowDays = 36_500
 
     private let journal: any EventJournal
     private let operationalStore: any MemoryOperationalStore
-    private let classifier: DefaultMemoryClassifier
+    private let classifier: any MemoryClassifying
     private let routingPolicy: DefaultMemoryRoutingPolicy
     private let projectionSinks: [any MemoryProjectionSink]
     private let retryQueue: (any MemoryProjectionRetryQueue)?
     private let clock: any ClockProviding
     private let uuidProvider: any UUIDProviding
 
+    /// Injects storage, normalization and projections; none can disable the mandatory privacy floor.
     public init(
         journal: any EventJournal,
         operationalStore: any MemoryOperationalStore,
-        classifier: DefaultMemoryClassifier = .init(),
+        classifier: any MemoryClassifying = DefaultMemoryClassifier(),
         routingPolicy: DefaultMemoryRoutingPolicy = .init(),
         projectionSinks: [any MemoryProjectionSink] = [],
         retryQueue: (any MemoryProjectionRetryQueue)? = nil,
@@ -47,23 +50,18 @@ public actor MemoryRuntime {
         try await operationalStore.recordCount()
     }
 
+    /// Appends before materializing; a retry reloads the canonical journal record, not actor-local state.
     public func remember(_ intent: RememberIntent) async throws -> MemoryRememberResponse {
+        try Task.checkCancellation()
+        let classification = try classifier.classify(intent)
+        let privacy = MemoryPrivacyPolicy.effectivePrivacy(for: intent, classification: classification)
         if let existing = try await recordForIdempotencyKey(intent.idempotencyKey) {
-            try Self.validateIdempotentReplay(intent: intent, existing: existing)
-            try await operationalStore.upsert(existing)
-            return response(for: existing, sinkReceipts: [
-                MemoryWriteReceipt(
-                    memoryID: existing.memoryID,
-                    sinkID: Self.operationalSinkID,
-                    schemaVersion: Self.operationalSchemaVersion,
-                    checksum: existing.checksum,
-                    status: .skipped,
-                    verification: .verified
-                ),
-            ], warnings: ["Idempotency key reused existing canonical memory."])
+            try Self.validateIdempotentReplay(intent: intent, classification: classification, existing: existing)
+            return try await materialize(existing, warnings: classification.warnings + [
+                "Idempotency key reused existing canonical memory.",
+            ])
         }
 
-        let classification = try classifier.classify(intent)
         let memoryID = MemoryID(rawValue: await uuidProvider.makeUUID())
         let eventID = EventID(rawValue: await uuidProvider.makeUUID())
         let correlationID = await uuidProvider.makeUUID()
@@ -71,7 +69,7 @@ public actor MemoryRuntime {
         let checksum = Self.checksum(
             content: intent.content,
             kind: intent.kind,
-            privacyLevel: intent.privacyLevel,
+            privacyLevel: privacy,
             tags: classification.tags,
             metadata: classification.metadata
         )
@@ -82,7 +80,7 @@ public actor MemoryRuntime {
             scope: intent.scope,
             source: intent.source,
             kind: intent.kind,
-            privacyLevel: intent.privacyLevel,
+            privacyLevel: privacy,
             summary: classification.summary,
             content: intent.content.trimmingCharacters(in: .whitespacesAndNewlines),
             tags: classification.tags,
@@ -104,29 +102,44 @@ public actor MemoryRuntime {
             payload: CanonicalEventPayload.memoryRemembered(record.canonicalPayload)
         )
 
+        try Task.checkCancellation()
+        let appendReceipt: JournalAppendReceipt
         do {
-            _ = try await journal.append(envelope, idempotencyKey: intent.idempotencyKey)
+            appendReceipt = try await journal.append(envelope, idempotencyKey: intent.idempotencyKey)
         } catch AndromedaRuntimeError.duplicateIdempotencyConflict {
-            guard let existing = try await recordForIdempotencyKey(intent.idempotencyKey) else {
-                throw AndromedaRuntimeError.invalidRuntimeRequest(
-                    "Canonical memory exists for idempotency key \(intent.idempotencyKey.rawValue) but could not be reloaded."
-                )
-            }
-            try Self.validateIdempotentReplay(intent: intent, existing: existing)
-            try await operationalStore.upsert(existing)
-            return response(for: existing, sinkReceipts: [
-                MemoryWriteReceipt(
-                    memoryID: existing.memoryID,
-                    sinkID: Self.operationalSinkID,
-                    schemaVersion: Self.operationalSchemaVersion,
-                    checksum: existing.checksum,
-                    status: .skipped,
-                    verification: .verified
-                ),
-            ], warnings: ["Idempotency key reused existing canonical memory."])
+            return try await recoverReplay(intent, classification: classification)
+        }
+        // A journal may report an idempotent append without throwing. Never project
+        // the newly generated candidate when the journal retained a prior record.
+        if !appendReceipt.inserted {
+            return try await recoverReplay(intent, classification: classification)
         }
 
-        var warnings = classification.warnings
+        return try await materialize(record, warnings: classification.warnings)
+    }
+
+    /// Resolves the append race from durable journal semantics and validates the complete normalized intent.
+    private func recoverReplay(
+        _ intent: RememberIntent,
+        classification: MemoryClassification
+    ) async throws -> MemoryRememberResponse {
+        guard let existing = try await recordForIdempotencyKey(intent.idempotencyKey) else {
+            throw AndromedaRuntimeError.invalidRuntimeRequest(
+                "Canonical memory for the idempotency key could not be reloaded."
+            )
+        }
+        try Self.validateIdempotentReplay(intent: intent, classification: classification, existing: existing)
+        return try await materialize(existing, warnings: classification.warnings + [
+            "Idempotency key reused existing canonical memory.",
+        ])
+    }
+
+    /// Makes one attempt per configured projection, including on replay to repair interrupted delivery.
+    /// Delivery is at least once; sinks must upsert by canonical identity. No receipt cache survives restart.
+    private func materialize(_ canonicalRecord: MemoryRecord, warnings initialWarnings: [String]) async throws -> MemoryRememberResponse {
+        try Task.checkCancellation()
+        let record = MemoryPrivacyPolicy.reclassified(canonicalRecord)
+        var warnings = initialWarnings
         var sinkReceipts: [MemoryWriteReceipt] = []
 
         do {
@@ -141,8 +154,11 @@ public actor MemoryRuntime {
                     verification: .verified
                 )
             )
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            warnings.append("Operational store update failed: \(error.localizedDescription)")
+            try Task.checkCancellation()
+            warnings.append("Operational store update failed; canonical memory retained for replay.")
             sinkReceipts.append(
                 MemoryWriteReceipt(
                     memoryID: record.memoryID,
@@ -156,11 +172,16 @@ public actor MemoryRuntime {
         }
 
         for sink in routingPolicy.sinks(for: record, availableSinks: projectionSinks) {
+            try Task.checkCancellation()
+            let receipt: MemoryWriteReceipt
             do {
-                sinkReceipts.append(try await sink.write(record: record))
+                receipt = try await sink.write(record: record)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
-                warnings.append("Projection sink \(sink.sinkID) failed: \(error.localizedDescription)")
-                let receipt = MemoryWriteReceipt(
+                try Task.checkCancellation()
+                warnings.append("Projection sink failed; canonical memory retained for replay.")
+                receipt = MemoryWriteReceipt(
                     memoryID: record.memoryID,
                     sinkID: sink.sinkID,
                     schemaVersion: sink.schemaVersion,
@@ -168,15 +189,32 @@ public actor MemoryRuntime {
                     status: .retryableFailure,
                     verification: .failed
                 )
-                sinkReceipts.append(receipt)
-                try? await retryQueue?.enqueue(record: record, receipt: receipt)
+            }
+            try Task.checkCancellation()
+            sinkReceipts.append(receipt)
+            if receipt.status == .retryableFailure {
+                if let retryQueue {
+                    do {
+                        try await retryQueue.enqueue(record: record, receipt: receipt)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                        warnings.append("Projection retry could not be persisted; canonical replay is required.")
+                    }
+                } else {
+                    warnings.append("Projection retry queue is unavailable; canonical replay is required.")
+                }
             }
         }
 
+        try Task.checkCancellation()
         return response(for: record, sinkReceipts: sinkReceipts, warnings: warnings)
     }
 
+    /// Validates caller budgets before reading, then rechecks current privacy without mutating stored rows.
     public func recall(_ request: RecallRequest) async throws -> MemoryRecallResponse {
+        try Task.checkCancellation()
         let query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             throw AndromedaRuntimeError.invalidRecallQuery("Recall query must not be empty.")
@@ -184,14 +222,21 @@ public actor MemoryRuntime {
         guard request.resultLimit > 0 else {
             throw AndromedaRuntimeError.invalidRecallQuery("Recall result limit must be greater than zero.")
         }
+        let recencyInterval = try Self.validatedRecencyInterval(days: request.recencyWindowDays)
 
         let allRecords = try await operationalStore.fetchAll()
         let now = await clock.now()
-        let filtered = allRecords.filter { record in
-            self.scopeMatches(record.scope, requested: request.scope)
-                && self.privacyAllows(record, requestedScope: request.scope, ceiling: request.privacyCeiling)
+        var filtered: [MemoryRecord] = []
+        for storedRecord in allRecords {
+            try Task.checkCancellation()
+            let record = MemoryPrivacyPolicy.reclassified(storedRecord)
+            if scopeMatches(record.scope, requested: request.scope)
+                && privacyAllows(record, requestedScope: request.scope, ceiling: request.privacyCeiling)
                 && (request.kinds.isEmpty || request.kinds.contains(record.kind))
-                && self.matchesRecency(record, recencyWindowDays: request.recencyWindowDays, now: now)
+                && matchesRecency(record, interval: recencyInterval, now: now)
+            {
+                filtered.append(record)
+            }
         }
 
         let ranked = filtered
@@ -225,17 +270,23 @@ public actor MemoryRuntime {
         return MemoryRecallResponse(synthesizedContext: synthesizedContext, records: hits, warnings: [])
     }
 
+    /// Reconciles append-only canonical records without clearing useful state before a failing or cancelled replay.
+    /// This is a resumable upsert pass, not an atomic replacement or a purge of non-journal rows.
     public func rebuildOperationalStoreFromJournal() async throws -> Int {
-        try await operationalStore.reset()
+        try Task.checkCancellation()
         let events = try await journal.replay(after: nil)
+        try Task.checkCancellation()
         var restored = 0
         for event in events {
+            try Task.checkCancellation()
             guard case .memoryRemembered(let payload) = event.envelope.payload else {
                 continue
             }
-            try await operationalStore.upsert(payload.record(eventID: event.envelope.id, correlationID: event.envelope.correlationID))
+            let canonicalRecord = payload.record(eventID: event.envelope.id, correlationID: event.envelope.correlationID)
+            try await operationalStore.upsert(MemoryPrivacyPolicy.reclassified(canonicalRecord))
             restored += 1
         }
+        try Task.checkCancellation()
         return restored
     }
 
@@ -255,13 +306,16 @@ public actor MemoryRuntime {
         )
     }
 
+    /// Reads the authoritative journal on every lookup; an actor-local index would not prove restart recovery.
     private func recordForIdempotencyKey(_ key: IdempotencyKey) async throws -> MemoryRecord? {
+        try Task.checkCancellation()
         let events = try await journal.replay(after: nil)
+        try Task.checkCancellation()
         guard let persisted = events.first(where: { $0.idempotencyKey == key }) else {
             return nil
         }
         guard case .memoryRemembered(let payload) = persisted.envelope.payload else {
-            return nil
+            throw AndromedaRuntimeError.invalidRuntimeRequest("Idempotency key belongs to a different event kind.")
         }
         return payload.record(
             eventID: persisted.envelope.id,
@@ -269,18 +323,26 @@ public actor MemoryRuntime {
         )
     }
 
-    /// Rejects idempotent replays that reuse a key with a different agent, content, scope, or privacy intent.
-    private static func validateIdempotentReplay(intent: RememberIntent, existing: MemoryRecord) throws {
+    /// Rejects changes to persisted intent fields after normalization, including the effective privacy floor.
+    /// Historical privacy is compared through current policy, never by rewriting canonical bytes/checksums.
+    private static func validateIdempotentReplay(
+        intent: RememberIntent,
+        classification: MemoryClassification,
+        existing: MemoryRecord
+    ) throws {
         let trimmedContent = intent.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard existing.content == trimmedContent,
-              existing.source.actor == intent.source.actor,
-              existing.source.subsystem == intent.source.subsystem,
+              existing.source == intent.source,
               existing.kind == intent.kind,
-              existing.privacyLevel == intent.privacyLevel,
-              existing.scope == intent.scope
+              MemoryPrivacyPolicy.effectivePrivacy(for: existing)
+                == MemoryPrivacyPolicy.effectivePrivacy(for: intent, classification: classification),
+              existing.scope == intent.scope,
+              existing.tags == classification.tags,
+              existing.metadata == classification.metadata,
+              existing.relatedContext == intent.relatedContext
         else {
             throw AndromedaRuntimeError.invalidRuntimeRequest(
-                "Idempotency key \(intent.idempotencyKey.rawValue) was reused with a different memory intent."
+                "Idempotency key was reused with a different memory intent."
             )
         }
     }
@@ -299,6 +361,7 @@ public actor MemoryRuntime {
         return true
     }
 
+    /// Requires a caller-selected ceiling plus owner scope; ingress must bind those scopes to authority.
     private func privacyAllows(
         _ record: MemoryRecord,
         requestedScope: EventScope,
@@ -322,12 +385,29 @@ public actor MemoryRuntime {
                 return true
             }
             return false
+        case .internal:
+            // Unlike ordinary private rows, every recorded owner dimension must be explicit and match.
+            guard record.scope.sessionID != nil || record.scope.userID != nil else { return false }
+            if let sessionID = record.scope.sessionID, requestedScope.sessionID != sessionID { return false }
+            if let userID = record.scope.userID, requestedScope.userID != userID { return false }
+            if let projectID = record.scope.projectID, requestedScope.projectID != projectID { return false }
+            return true
         }
     }
 
-    private func matchesRecency(_ record: MemoryRecord, recencyWindowDays: Int?, now: Date) -> Bool {
-        guard let recencyWindowDays else { return true }
-        let cutoff = record.createdAt.addingTimeInterval(TimeInterval(recencyWindowDays * 86_400))
+    /// Rejects negative/excessive day counts before conversion or multiplication, including Int.max.
+    private static func validatedRecencyInterval(days: Int?) throws -> TimeInterval? {
+        guard let days else { return nil }
+        guard (0...maximumRecencyWindowDays).contains(days) else {
+            throw MemoryRecallValidationError.invalidRecencyWindow
+        }
+        return TimeInterval(days) * 86_400
+    }
+
+    /// Filters using an already validated finite interval; no caller-controlled integer arithmetic remains.
+    private func matchesRecency(_ record: MemoryRecord, interval: TimeInterval?, now: Date) -> Bool {
+        guard let interval else { return true }
+        let cutoff = record.createdAt.addingTimeInterval(interval)
         return cutoff >= now
     }
 
@@ -407,6 +487,7 @@ extension MemoryRecord {
 }
 
 extension MemoryRememberedPayload {
+    /// Reconstructs the canonical label without rewriting history; consumers apply the current policy view.
     fileprivate func record(eventID: EventID, correlationID: UUID) -> MemoryRecord {
         MemoryRecord(
             memoryID: memoryID,
@@ -419,7 +500,7 @@ extension MemoryRememberedPayload {
                 label: sourceLabel
             ),
             kind: MemoryKind(rawValue: kind) ?? .note,
-            privacyLevel: PrivacyLevel(rawValue: privacyLevel) ?? .project,
+            privacyLevel: PrivacyLevel(rawValue: privacyLevel) ?? .private,
             summary: summary,
             content: content,
             tags: tags,

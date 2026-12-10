@@ -68,8 +68,8 @@ struct CommandCenterViewTests {
         let failLabel = CommandCenterBadgeLabels.sync(
             .failed(.cloudKitError("offline constellation"))
         )
-        #expect(failLabel.hasPrefix("Sync: failed · "))
-        #expect(failLabel.contains("offline constellation"))
+        #expect(failLabel == "Sync: failed · The remote transport operation failed.")
+        #expect(!failLabel.contains("offline constellation"))
 
         let model = CommandCenterModel()
         model.applySync(.syncing)

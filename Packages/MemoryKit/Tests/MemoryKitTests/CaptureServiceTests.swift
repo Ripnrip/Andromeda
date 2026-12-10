@@ -104,9 +104,10 @@ struct CaptureServiceTests {
         let friendsRecord = try await vault.fetch(id: friendsID)
         #expect(friendsRecord?.visibility == "friends")
 
-        // Unknown visibility falls back to private
+        // Unknown visibility falls back to private. The narrative must not contain a cloak
+        // or credential marker, which would force internal before the unknown class is stored.
         let fallbackID = try await service.storeMemory(
-            narrative: "Mystery cloak that is not a known class.",
+            narrative: "Mystery label that is not a known class.",
             project: "Anima",
             agent: "test",
             provenance: "unit-test",

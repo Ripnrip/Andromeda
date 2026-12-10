@@ -256,15 +256,27 @@ public struct MemoryConsoleView: View {
                 )
             case .journal(let b) where b.isEmpty:
                 return (
-                    "\(AndromedaMemoryCapability.journal.rawValue) — empty dumps a session stamp",
+                    "\(AndromedaMemoryCapability.journal.rawValue) — optional journal notes",
                     "book.closed",
-                    "Memory journal ready. Optional notes, or Run for a session dump."
+                    "Memory journal ready. Optional notes, or Run for a journal stamp."
                 )
             case .journal:
                 return (
-                    "↩︎ Run · \(AndromedaMemoryCapability.journal.rawValue) / \(AndromedaMemoryCapability.sessionDump.rawValue)",
+                    "↩︎ Run · \(AndromedaMemoryCapability.journal.rawValue)",
                     "book.closed",
-                    "Press Return to journal this session dump."
+                    "Press Return to capture this journal entry."
+                )
+            case .sessionDump(let body) where body.isEmpty:
+                return (
+                    "\(AndromedaMemoryCapability.sessionDump.rawValue) — optional session notes",
+                    "book.closed",
+                    "Memory session dump ready. Optional notes, or Run for a session stamp."
+                )
+            case .sessionDump:
+                return (
+                    "↩︎ Run · \(AndromedaMemoryCapability.sessionDump.rawValue)",
+                    "book.closed",
+                    "Press Return to capture this session dump."
                 )
             }
         }

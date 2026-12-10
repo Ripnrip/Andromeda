@@ -295,11 +295,29 @@ jobs:
           # lane, going stale on runner bumps). The live-infra e2e suites stay
           # skipped: they own no upload-path baselines and their output would
           # be environment-dependent (live Qdrant/vault).
+          # Swift Testing still schedules concurrently when --parallel is omitted, and
+          # that starves the HUD recall submit deadline before it can write pixels.
+          # Record that lane alone first. A non-zero exit is record mode finishing
+          # on purpose; the files are already on disk for the upload below.
+          swift test --filter HUDRecallE2ESnapshotTests --parallel --num-workers 1 || true
           # Serial: same starvation class as the lane above — record runs re-record
           # every baseline-owning suite, heavy ones included, so --parallel is off.
           args=(--skip ProjectionEndToEndTests --skip QdrantProjectionTests)
           swift test "${args[@]}"
         continue-on-error: true
+
+      # Authorized coordinator for MemoryV1ProcessOwnershipTests. The suite must not
+      # compile this helper itself. Missing MEMORYKIT_PROCESS_HELPER_EXECUTABLE is a
+      # failed prerequisite, not a skipped containment proof.
+      - name: Compile MemoryKit process helper
+        if: steps.scope.outputs.run_memorykit == 'true' || steps.snapshots.outputs.record == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library -D MEMORYKIT_PROCESS_HELPER \
+            -o /tmp/memorykit-process-helper \
+            Packages/MemoryKit/Tests/MemoryKitTests/MemoryV1ProcessOwnershipTests.swift
+          echo "MEMORYKIT_PROCESS_HELPER_EXECUTABLE=/tmp/memorykit-process-helper" >> "$GITHUB_ENV"
 
       # Nested SPM package — root `swift test` does not discover MemoryKitTests.
       - name: Test MemoryKit (nested package)
