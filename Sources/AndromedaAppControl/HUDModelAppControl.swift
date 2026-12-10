@@ -33,7 +33,12 @@ public struct HUDModelAppControlSource: AppControlStateSourcing {
                 version: AppControlSnapshot.contractVersion,
                 isReady: model.isReady,
                 query: model.fieldQuery,
-                outcome: Self.summarize(model.lastOutcome),
+                // Partial recall is carried by the retained recall status, not by `HUDOutcome`,
+                // so the snapshot must read it explicitly or this surface under-reports degradation.
+                outcome: Self.summarize(
+                    model.lastOutcome,
+                    recallDegraded: model.lastRecall?.status.isDegraded == true
+                ),
                 recentQueries: model.recentQueries,
                 fleetPulse: AppControlSnapshot.FleetPulseSummary(
                     status: AppControlSnapshot.PulseStatus(rawValue: model.fleetPulse.status.rawValue) ?? .unknown,
@@ -48,7 +53,14 @@ public struct HUDModelAppControlSource: AppControlStateSourcing {
 
     /// 🌟 Single switch over `HUDOutcome` — kind + one-line story, counts
     /// where they exist, never a raw payload dump.
-    public static func summarize(_ outcome: HUDOutcome) -> AppControlSnapshot.OutcomeSummary {
+    ///
+    /// `recallDegraded` is supplied by the caller from `HUDMemoryRecallOutcome.status`. A hit
+    /// list that came back with an unavailable optional stage is still a partial search and must
+    /// not read as an ordinary complete recall on the app-control surface.
+    public static func summarize(
+        _ outcome: HUDOutcome,
+        recallDegraded: Bool = false
+    ) -> AppControlSnapshot.OutcomeSummary {
         switch outcome {
         case .idle:
             AppControlSnapshot.OutcomeSummary(kind: .idle, summary: "HUD idle")
@@ -57,7 +69,9 @@ public struct HUDModelAppControlSource: AppControlStateSourcing {
         case let .recalled(hits):
             AppControlSnapshot.OutcomeSummary(
                 kind: .recalled,
-                summary: "Recalled \(hits.count) memory hit\(hits.count == 1 ? "" : "s")",
+                summary: recallDegraded
+                    ? "Recalled \(hits.count) memory hit\(hits.count == 1 ? "" : "s") — memory search incomplete"
+                    : "Recalled \(hits.count) memory hit\(hits.count == 1 ? "" : "s")",
                 hits: hits.count
             )
         case let .stored(idSummary):
