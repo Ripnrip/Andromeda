@@ -75,11 +75,11 @@ struct HUDRecallE2ESnapshotTests {
         withSnapshotTesting(record: recordMode) {
             let view = HUDView(isExpanded: true, searchQuery: "recall andromeda", model: model)
                 .padding()
-                .frame(width: 400, height: 240)
+                .frame(width: 400, height: 280)
                 .environment(\.colorScheme, .dark)
 
             let hostingView = NSHostingView(rootView: view)
-            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 240)
+            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 280)
             assertSnapshot(of: hostingView, as: .image, named: "Dark_E2E_Recalled")
         }
     }
@@ -106,11 +106,11 @@ struct HUDRecallE2ESnapshotTests {
         withSnapshotTesting(record: recordMode) {
             let view = HUDView(isExpanded: true, searchQuery: "recall nonexistent-needle-zzz", model: model)
                 .padding()
-                .frame(width: 400, height: 200)
+                .frame(width: 400, height: 260)
                 .environment(\.colorScheme, .dark)
 
             let hostingView = NSHostingView(rootView: view)
-            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
+            hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 260)
             assertSnapshot(of: hostingView, as: .image, named: "Dark_E2E_Empty")
         }
     }
