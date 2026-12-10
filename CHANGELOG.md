@@ -8,6 +8,8 @@ All notable changes to Andromeda will be documented here.
 - Added capture cancellation/privacy and minimized sync metadata boundaries, bounded native recall process ownership, distinct client write kinds, and truthful degraded-recall evidence.
 - Added an app-owned installed-capability lifecycle seam and registered its bounded CLI protocol. Activation remains not ready without trusted running-build/store identity and authenticated visible-app transport; no alternate store is substituted.
 - Focused fixture suites and the effect-free acceptance harness passed on an isolated checkout. The harness still reports installed revision and store identity as not ready. Independent substantive review, installed restart/existing-read proof, live-store exercise, remote remediation and replication activation are not claimed.
+- Implemented the build-attestation, `NSStoreUUID`-pinned store-identity and same-user authenticated-transport prerequisites, and wired the CLI to the running attested app. They are source-complete with focused unit tests; none has been exercised against an installed signed bundle, so installed acceptance is still not ready.
+- Closed the outstanding independent-review finding that a partially degraded recall could read as an ordinary complete result on the app-control surface. The installed-acceptance contract, which still described those prerequisites as unimplemented, now matches the source.
 
 ## 2026-11-30 — Dated Swift engineering resources
 

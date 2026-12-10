@@ -25,6 +25,27 @@ struct HUDModelAppControlTests {
 
     // MARK: - Dispatch ≡ click path
 
+    @Test("a degraded recall is not reported as an ordinary complete result (review finding 4)")
+    func degradedRecallIsVisible() {
+        // `HUDOutcome.recalled` carries no degradation flag: a hit list with an unavailable
+        // optional stage is still `.recalled(hits:)`. The snapshot must therefore take the
+        // retained recall status explicitly, or `GET /state` reads as a healthy full recall.
+        let hits = [
+            MemoryHit(narrative: "Synthetic hit one.", source: .hotStore, score: 1.0),
+            MemoryHit(narrative: "Synthetic hit two.", source: .vault, score: 0.5),
+        ]
+
+        let healthy = HUDModelAppControlSource.summarize(.recalled(hits: hits))
+        #expect(healthy.kind == .recalled)
+        #expect(healthy.hits == 2)
+        #expect(healthy.summary == "Recalled 2 memory hits")
+
+        let degraded = HUDModelAppControlSource.summarize(.recalled(hits: hits), recallDegraded: true)
+        #expect(degraded.kind == .recalled)
+        #expect(degraded.hits == 2)
+        #expect(degraded.summary == "Recalled 2 memory hits — memory search incomplete")
+    }
+
     @Test("submit-query is the text-submission Enter branch — no activation side effects (contract honesty)")
     func submitIsTextBranchOnly() async throws {
         // HAB-866 review parity note: `hud.submit-query` deliberately drives
