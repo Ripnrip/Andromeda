@@ -1,13 +1,13 @@
 # SecretsBroker Keychain leases
 
-**Status:** source authored; focused `AndromedaSecretsTests` added. Swift toolchain absent on this cloud agent — CI must run `swift test --filter SecretsBrokerTests`.
+**Status:** source authored; focused `AndromedaSecretsTests` added, including overlapping `resolve`. Swift toolchain absent on this cloud agent — CI must run `swift test --filter SecretsBrokerTests`.
 
 ## Scope
 
 Additive broker surface over existing `SecretProviding` / Keychain lookup:
 
 - Curtain IDs: `github_proxy`, `slack_proxy` only (`write.too` omitted).
-- `issueLease` / `authorize` / one-shot `resolve`.
+- `issueLease` / `authorize` / one-shot `resolve`. The lease is removed before the provider await, so overlapping `resolve` cannot return the secret twice. A provider error does not restore the lease.
 - Deny-all `SecretsBroker()` preserved for unwired runtime composition.
 - Receipts never carry secret bytes.
 
