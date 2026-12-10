@@ -1,6 +1,6 @@
 import AndromedaDomain
 import AndromedaJournal
-import AndromedaMemory
+@testable import AndromedaMemory
 import CSQLite
 import Foundation
 import Testing
@@ -267,6 +267,27 @@ struct MemoryV1ScopeMigrationTests {
             _ = try SQLiteMemoryOperationalStore(databaseURL: fixture.url)
         }
         #expect(try ScopeRawDatabase(url: fixture.url, readOnly: true).snapshot() == before)
+    }
+
+    /// The copy is created, then the step budget aborts it before SQLITE_DONE. The partial file must be
+    /// removed, and nothing may remain under the finished backup name. The original pages stay in place.
+    @Test("aborted legacy backup does not keep the finished name")
+    func abortedBackupIsNotPublished() throws {
+        let fixture = try ScopeDatabaseFixture()
+        defer { fixture.removeScratchDirectory() }
+        try fixture.seedLegacy()
+        let before = try ScopeRawDatabase(url: fixture.url, readOnly: true).snapshot()
+        SQLiteLegacyBackupTesting.$maximumCopySteps.withValue(0) {
+            #expect(throws: SQLiteMemoryStoreError.backupBudgetExceeded) {
+                _ = try SQLiteMemoryOperationalStore(databaseURL: fixture.url)
+            }
+        }
+        #expect(try ScopeRawDatabase(url: fixture.url, readOnly: true).snapshot() == before)
+        #expect(try fixture.backups().isEmpty)
+        let legacy = fixture.directory.appending(path: "legacy", directoryHint: .isDirectory)
+        let names = try FileManager.default.contentsOfDirectory(atPath: legacy.path)
+        #expect(!names.contains { $0.hasSuffix(".sqlite3") || $0.contains(".partial") })
+        #expect(names.isEmpty)
     }
 
     /// Cancellation is set inside the child before product initialization, not raced via sleep. A second

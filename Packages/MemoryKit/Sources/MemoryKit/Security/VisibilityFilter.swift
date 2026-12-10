@@ -56,6 +56,12 @@ public enum VisibilityFilter: Sendable {
         #"(?i)[a-z0-9_-]*(password|passwd|api[_-]?key|client[_-]?secret|client[_-]?id)\b["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s'"]+)"#
     }
 
+    /// GitHub tokens and a bare bearer secret. A computed compile-time literal cannot be dropped by `try?`.
+    /// A lone "Bearer" word does not match: whitespace and a token of at least 16 characters are required.
+    private static var forcedCredential: Regex<Substring> {
+        #/(?i)ghp_[a-z0-9]{16,}|github_pat_[a-z0-9_]{16,}|bearer[ \t]+[a-z0-9._~+/=-]{16,}/#
+    }
+
     // 🌟 Sensitive credential regex patterns — computed (Regex is non-Sendable; avoid static let)
     private static var sensitiveRegexes: [Regex<AnyRegexOutput>] {
         [
@@ -101,7 +107,11 @@ public enum VisibilityFilter: Sendable {
             }
         }
 
-        // 3. Credential / secret patterns in narrative or tags → internal
+        // 3. Credential / secret patterns in narrative or tags → internal.
+        // The compile-time token pattern is checked on its own so it cannot disappear from the `try?` list.
+        if content.contains(where: { $0.firstMatch(of: forcedCredential) != nil }) {
+            return VisibilityClass.internal.rawValue
+        }
         for pattern in sensitiveRegexes {
             if content.contains(where: { (try? pattern.firstMatch(in: $0)) != nil }) {
                 return VisibilityClass.internal.rawValue
@@ -115,7 +125,7 @@ public enum VisibilityFilter: Sendable {
 
     /// 🌟 Redact sensitive credentials/API keys from narrative text with poetic placeholders
     public static func redactSensitiveData(in narrative: String) -> String {
-        var redactedNarrative = narrative
+        var redactedNarrative = narrative.replacing(forcedCredential, with: "[🔒 REDACTED SECRET]")
 
         let literalReplacements: [(String, String)] = [
             (#"AKIA[0-9A-Z]{16}"#, "[🔒 REDACTED AWS ACCESS KEY]"),

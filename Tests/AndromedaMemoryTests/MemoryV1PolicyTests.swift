@@ -291,6 +291,34 @@ struct MemoryV1PolicyTests {
         #expect(bounded.records.map(\.record.memoryID) == [current.memoryID])
         #expect(Set(unlimited.records.map(\.record.memoryID)) == [current.memoryID, expired.memoryID])
     }
+
+    /// GitHub tokens and a bare bearer secret are not assignment-shaped. An explicit public or project
+    /// label must still become internal, so the row cannot egress. The word Bearer alone stays public.
+    @Test("github and bearer tokens force internal on exportable rows")
+    func tokenSecretsForceInternal() throws {
+        let payloads = [
+            "ghp_" + String(repeating: "a", count: 16),
+            "github_pat_" + String(repeating: "a", count: 16),
+            "Bearer " + String(repeating: "a", count: 16),
+        ]
+        for payload in payloads {
+            for privacy in [PrivacyLevel.public, PrivacyLevel.project] {
+                let intent = policyIntent(fixture: .init(content: payload), privacy: privacy)
+                let record = try policyRecord(intent: intent)
+                #expect(MemoryPrivacyPolicy.effectivePrivacy(for: intent) == .internal)
+                #expect(MemoryPrivacyPolicy.effectivePrivacy(for: record) == .internal)
+                #expect(!MemoryPrivacyPolicy.isExportable(record))
+            }
+        }
+        let tagged = policyIntent(
+            fixture: .init(content: "Ordinary fixture.", tags: ["ghp_" + String(repeating: "a", count: 16)]),
+            privacy: .public
+        )
+        #expect(MemoryPrivacyPolicy.effectivePrivacy(for: tagged) == .internal)
+        let ordinary = policyIntent(fixture: .init(content: "Bearer of an ordinary note."), privacy: .public)
+        #expect(MemoryPrivacyPolicy.effectivePrivacy(for: ordinary) == .public)
+        #expect(MemoryPrivacyPolicy.isExportable(try policyRecord(intent: ordinary)))
+    }
 }
 
 private enum PolicyLegacyPrivacy: String, Codable, CaseIterable, Sendable { case `public`, project, `private` }
