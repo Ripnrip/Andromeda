@@ -23,6 +23,7 @@ struct Andromeda: AsyncParsableCommand {
             FleetCommand.self,
             MemoryChainCommand.self,
             MemoryV1Command.self,
+            MemoryV1StoreCommand.self,
         ],
         defaultSubcommand: Status.self
     )
@@ -251,6 +252,9 @@ struct InstallApp: AsyncParsableCommand {
     @Option(help: "CFBundleVersion. Defaults to yyyyMMddHHmm.")
     var build: String?
 
+    @Option(name: .customLong("revision"), help: "Immutable 40/64-char lowercase hex revision sealed into Contents/Info.plist.")
+    var revision: String?
+
     @Flag(name: .customLong("lsui-element"), help: "Set LSUIElement (accessory HUD, no Dock icon).")
     var lsuiElement: Bool = false
 
@@ -268,6 +272,7 @@ struct InstallApp: AsyncParsableCommand {
             displayName: displayName ?? productName,
             shortVersion: version,
             buildVersion: build ?? formatter.string(from: Date()),
+            buildRevision: revision,
             lsuiElement: lsuiElement
         )
         let installer = AppBundleInstaller()

@@ -10,7 +10,11 @@ import AndromedaHomeCore
 @main
 struct AndromedaHomeApp: App {
     @NSApplicationDelegateAdaptor(AndromedaAppDelegate.self) private var appDelegate
-    @State private var model = AndromedaHomeModel()
+    @State private var model = AndromedaHomeModel(
+        runtimeInstalledTransport: MemoryV1AppTransportConfiguration(
+            expectedBundleIdentifier: "com.andromeda.home"
+        )
+    )
 
     var body: some Scene {
         WindowGroup("Andromeda") {

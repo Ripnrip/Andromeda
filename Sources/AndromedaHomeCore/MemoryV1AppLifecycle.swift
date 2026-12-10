@@ -20,6 +20,34 @@ public struct MemoryV1AppActivation: Sendable {
     }
 }
 
+/// Runtime composition policy for binding an attested installed Home bundle to its local transport.
+/// Tests omit this configuration (`nil`) so no security check or Unix socket is started implicitly.
+public struct MemoryV1AppTransportConfiguration: Sendable {
+    public let expectedBundleIdentifier: String?
+    public let endpoint: MemoryV1TransportEndpoint?
+    public let resolveStoreID: @Sendable (URL) throws -> UUID?
+    public let resolveRunningBuild: @Sendable () throws -> MemoryV1RunningBuild
+    public let makeLaunchID: @Sendable () -> UUID
+
+    public init(
+        expectedBundleIdentifier: String? = "com.andromeda.home",
+        endpoint: MemoryV1TransportEndpoint? = MemoryV1TransportEndpoint.defaultForCurrentUser(),
+        resolveStoreID: (@Sendable (URL) throws -> UUID?)? = nil,
+        resolveRunningBuild: (@Sendable () throws -> MemoryV1RunningBuild)? = nil,
+        makeLaunchID: @escaping @Sendable () -> UUID = { UUID() }
+    ) {
+        self.expectedBundleIdentifier = expectedBundleIdentifier
+        self.endpoint = endpoint
+        self.resolveStoreID = resolveStoreID ?? { storeURL in
+            try MemoryV1StoreIdentityStore.load(for: storeURL)
+        }
+        self.resolveRunningBuild = resolveRunningBuild ?? {
+            try MemoryV1BuildAttestation.currentRunningBuild(expectedBundleIdentifier: expectedBundleIdentifier)
+        }
+        self.makeLaunchID = makeLaunchID
+    }
+}
+
 /// Visible Home owner for installed admission and request lifetime, not a transport or second store.
 @MainActor
 @Observable
@@ -29,6 +57,7 @@ public final class MemoryV1AppLifecycle: MemoryV1InstalledClient {
     public private(set) var lastEvent: MemoryV1InstalledEvent?
     @ObservationIgnored private var capability: MemoryV1InstalledCapability?
     @ObservationIgnored private var requestTask: Task<MemoryV1InstalledObservation, any Error>?
+    @ObservationIgnored private var stopAdmission: (@Sendable () async -> Void)?
     private static let logger = Logger(subsystem: "com.andromeda.home", category: "memory-capability")
 
     /// Starts inert; construction cannot select a store, authenticate a caller, or enable transport.
@@ -98,10 +127,25 @@ public final class MemoryV1AppLifecycle: MemoryV1InstalledClient {
         }
     }
 
-    /// Closes admission before suspension, stops capability admission, cancels and joins owned work,
-    /// then releases authority. No timeout pretends a noncooperative dependency has terminated.
+    /// Registers a transport admission-stop closure invoked before capability teardown on shutdown.
+    public func attachTransportStop(_ stop: @escaping @Sendable () async -> Void) {
+        guard state != .stopped else {
+            Task { await stop() }
+            return
+        }
+        stopAdmission = stop
+    }
+
+    /// Closes admission before suspension, stops transport admission, stops capability admission,
+    /// cancels and joins owned work, then releases authority. No timeout pretends a noncooperative
+    /// dependency has terminated.
     public func shutdown() async {
         state = .stopped
+        let transportStop = stopAdmission
+        stopAdmission = nil
+        if let transportStop {
+            await transportStop()
+        }
         let active = requestTask
         await capability?.shutdown()
         active?.cancel()

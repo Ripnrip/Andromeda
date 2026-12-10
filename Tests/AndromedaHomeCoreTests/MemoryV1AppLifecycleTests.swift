@@ -71,4 +71,74 @@ struct MemoryV1AppLifecycleTests {
             telemetry: { _ in }
         )
     }
+
+    /// Runtime composition stays inert (`notReady`) and starts no Unix socket when the store is unprovisioned.
+    @Test func runtimeTransportStaysNotReadyWhenStoreUnprovisioned() async throws {
+        let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("home-mv1-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let storeURL = dir.appendingPathComponent("unprovisioned-scratch.store")
+        let endpoint = MemoryV1TransportEndpoint(directory: dir.appendingPathComponent("mv1", isDirectory: true))
+        let config = MemoryV1AppTransportConfiguration(
+            expectedBundleIdentifier: "com.andromeda.home",
+            endpoint: endpoint,
+            resolveStoreID: { _ in nil },
+            resolveRunningBuild: { try Self.identity().pin.build }
+        )
+        let model = AndromedaHomeModel(runtimeInstalledTransport: config)
+        model.memory = AndromedaMemorySession(storePath: storeURL.path)
+        await model.bootstrap()
+
+        #expect(model.installedMemory.state == .notReady)
+        #expect(!FileManager.default.fileExists(atPath: endpoint.socketURL.path))
+        #expect(!FileManager.default.fileExists(atPath: endpoint.tokenURL.path))
+        await model.shutdown()
+    }
+
+    /// When store identity and running build resolve, `AndromedaHomeModel` activates its local Unix
+    /// transport, serves an authenticated read-only miss without mutating the store, and tears down
+    /// the transport files during `shutdown()`.
+    @Test func runtimeTransportActivatesServesClientAndShutdownRemovesSocket() async throws {
+        let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("home-mv1-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let storeURL = dir.appendingPathComponent("home-scratch.store")
+        let endpoint = MemoryV1TransportEndpoint(directory: dir.appendingPathComponent("mv1", isDirectory: true))
+        let fixedIdentity = try Self.identity()
+
+        let config = MemoryV1AppTransportConfiguration(
+            expectedBundleIdentifier: "com.andromeda.home",
+            endpoint: endpoint,
+            resolveStoreID: { _ in fixedIdentity.pin.storeID },
+            resolveRunningBuild: { fixedIdentity.pin.build },
+            makeLaunchID: { fixedIdentity.launchID }
+        )
+        let model = AndromedaHomeModel(runtimeInstalledTransport: config)
+        model.memory = AndromedaMemorySession(storePath: storeURL.path)
+        await model.bootstrap()
+
+        #expect(model.installedMemory.state == .ready)
+        #expect(FileManager.default.fileExists(atPath: endpoint.socketURL.path))
+        #expect(FileManager.default.fileExists(atPath: endpoint.tokenURL.path))
+
+        let client = MemoryV1UnixClient(endpoint: endpoint)
+        let receipt = MemoryV1InstalledReceipt(
+            originalMemoryID: UUID(),
+            idempotencyKey: UUID(),
+            originalPin: fixedIdentity.pin,
+            originalLaunchID: UUID()
+        )
+        await #expect(throws: MemoryV1InstalledFailure.existingMemoryMissing) {
+            try await client.perform(.verifyExisting(original: receipt, previousLaunchID: receipt.originalLaunchID))
+        }
+
+        await model.shutdown()
+        #expect(model.installedMemory.state == .stopped)
+        #expect(!FileManager.default.fileExists(atPath: endpoint.socketURL.path))
+        #expect(!FileManager.default.fileExists(atPath: endpoint.tokenURL.path))
+    }
 }

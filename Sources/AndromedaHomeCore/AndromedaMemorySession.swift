@@ -145,6 +145,9 @@ public final class AndromedaMemorySession {
     /// This returns the same actor, never a newly opened default store; nil means authority is unavailable.
     public var appOwnedMemoryAuthority: SwiftDataContainer? { container }
 
+    /// Exact on-disk store path owned by this session; used to read or explicitly provision store identity.
+    public var persistedStoreURL: URL { storeURL }
+
     /// Attaches services created by the visible app lifecycle, invalidating results from the previous session.
     public func attachMemoryServices(
         container: SwiftDataContainer,

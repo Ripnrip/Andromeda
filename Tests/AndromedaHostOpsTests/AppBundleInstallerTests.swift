@@ -644,4 +644,80 @@ struct AppBundleInstallerTests {
         #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("Contents/MacOS/OLD").path))
         #expect(try leftoverInstallTrees(in: root).isEmpty)
     }
+
+    // MARK: - Sealed build revision (Memory v1 installed prerequisite)
+
+    @Test func invalidBuildRevisionFailsClosedBeforeStaging() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = makeSource(dir)
+        let destination = dir.appendingPathComponent("FixtureHome.app")
+        try dummyUnsignedBundle(at: destination, marker: "unchanged")
+        let oldInode = try bundleInode(at: destination)
+
+        let invalidRevisions = [
+            "",
+            String(repeating: "a", count: 39),
+            String(repeating: "a", count: 41),
+            String(repeating: "a", count: 63),
+            String(repeating: "A", count: 40),
+            String(repeating: "g", count: 40),
+        ]
+
+        let installer = AppBundleInstaller()
+        for invalid in invalidRevisions {
+            var badSpec = spec()
+            badSpec.buildRevision = invalid
+            do {
+                _ = try await installer.install(source: source, destination: destination, spec: badSpec)
+                Issue.record("Expected invalidBuildRevision for \(invalid)")
+            } catch AppBundleInstaller.InstallError.invalidBuildRevision {
+                // Expected fail-closed rejection before staging.
+            }
+        }
+
+        #expect(try bundleInode(at: destination) == oldInode)
+        #expect(try leftoverInstallTrees(in: dir).isEmpty)
+    }
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/codesign")))
+    func liveInstallSealsBuildRevisionIntoSignedInfoPlistAndDetectsTamper() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = makeSource(dir)
+        let destination = dir.appendingPathComponent("SealedHome.app")
+        let revision = String(repeating: "a", count: 40)
+        var sealedSpec = spec()
+        sealedSpec.buildRevision = revision
+
+        let installer = AppBundleInstaller()
+        _ = try await installer.install(source: source, destination: destination, spec: sealedSpec)
+
+        let plistURL = destination.appendingPathComponent("Contents/Info.plist")
+        let plistData = try Data(contentsOf: plistURL)
+        var plist = try #require(
+            PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        #expect(plist[AppBundleInstaller.buildRevisionInfoKey] as? String == revision)
+
+        let verifiedBefore = try await LiveShell().execute([
+            "codesign", "--verify", "--deep", "--strict", destination.path,
+        ])
+        #expect(verifiedBefore.success)
+
+        // Modifying the sealed build revision after install must break strict signature verification.
+        plist[AppBundleInstaller.buildRevisionInfoKey] = String(repeating: "b", count: 40)
+        let tamperedData = try PropertyListSerialization.data(
+            fromPropertyList: plist, format: .xml, options: 0
+        )
+        try tamperedData.write(to: plistURL, options: .atomic)
+
+        let verifiedAfter = try await LiveShell().execute([
+            "codesign", "--verify", "--deep", "--strict", destination.path,
+        ])
+        #expect(!verifiedAfter.success)
+        #expect(try leftoverInstallTrees(in: dir).isEmpty)
+    }
 }
