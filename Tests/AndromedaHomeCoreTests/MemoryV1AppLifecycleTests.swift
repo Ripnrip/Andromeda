@@ -81,11 +81,12 @@ struct MemoryV1AppLifecycleTests {
 
         let storeURL = dir.appendingPathComponent("unprovisioned-scratch.store")
         let endpoint = MemoryV1TransportEndpoint(directory: dir.appendingPathComponent("mv1", isDirectory: true))
+        let fixedBuild = try Self.identity().pin.build
         let config = MemoryV1AppTransportConfiguration(
             expectedBundleIdentifier: "com.andromeda.home",
             endpoint: endpoint,
             resolveStoreID: { _ in nil },
-            resolveRunningBuild: { try Self.identity().pin.build }
+            resolveRunningBuild: { fixedBuild }
         )
         let model = AndromedaHomeModel(runtimeInstalledTransport: config)
         model.memory = AndromedaMemorySession(storePath: storeURL.path)

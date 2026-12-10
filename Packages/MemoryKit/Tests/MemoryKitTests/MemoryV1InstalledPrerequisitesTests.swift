@@ -343,8 +343,7 @@ struct MemoryV1InstalledPrerequisitesTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let endpoint = MemoryV1TransportEndpoint(directory: dir.appendingPathComponent("mv1", isDirectory: true))
-        var releaseContinuation: AsyncStream<Void>.Continuation?
-        let holdStream = AsyncStream<Void> { releaseContinuation = $0 }
+        let (holdStream, releaseContinuation) = AsyncStream<Void>.makeStream()
         let spy = SpyClient(observation: Self.sampleObservation(), holdStream: holdStream)
         let server = MemoryV1UnixServer(endpoint: endpoint, launchID: Self.fixedLaunchID, handler: spy)
         try await server.start()
@@ -359,8 +358,8 @@ struct MemoryV1InstalledPrerequisitesTests {
             try await client.perform(request)
         }
 
-        releaseContinuation?.yield(())
-        releaseContinuation?.finish()
+        releaseContinuation.yield(())
+        releaseContinuation.finish()
         let result = try await firstTask.value
         #expect(result == Self.sampleObservation())
         await server.stop()
