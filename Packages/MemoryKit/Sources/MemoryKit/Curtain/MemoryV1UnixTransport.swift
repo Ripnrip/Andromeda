@@ -589,9 +589,9 @@ public actor MemoryV1UnixServer {
         _ = fcntl(wakePipe[1], F_SETFL, O_NONBLOCK)
 
         socketClosedByError = false
-        wakeupWriteFD.withLock { $0 = wakePipe[1] }
-
         let wakeReadFD = wakePipe[0]
+        let wakeWriteFD = wakePipe[1]
+        wakeupWriteFD.withLock { $0 = wakeWriteFD }
         let queue = acceptQueue
         let acceptTask = Task { [weak self] in
             defer {
