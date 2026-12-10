@@ -409,18 +409,26 @@ struct MemoryV1InstalledPrerequisitesTests {
         #expect(chmod(endpoint.socketURL.path, mode_t(0o600)) == 0)
         #expect(listen(listenFD, 4) == 0)
 
-        let dropServer = Task.detached {
-            for _ in 0..<2 {
-                let conn = accept(listenFD, nil, nil)
-                if conn >= 0 {
-                    var discard = [UInt8](repeating: 0, count: 4096)
-                    #if canImport(Darwin)
-                    _ = Darwin.read(conn, &discard, discard.count)
-                    _ = Darwin.close(conn)
-                    #else
-                    _ = Glibc.read(conn, &discard, discard.count)
-                    _ = Glibc.close(conn)
-                    #endif
+        let dropServer = Task {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global(qos: .utility).async {
+                    for _ in 0..<2 {
+                        var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+                        let ready = poll(&pfd, 1, 5_000)
+                        guard ready > 0, (pfd.revents & Int16(POLLIN)) != 0 else { break }
+                        let conn = accept(listenFD, nil, nil)
+                        if conn >= 0 {
+                            var discard = [UInt8](repeating: 0, count: 4096)
+                            #if canImport(Darwin)
+                            _ = Darwin.read(conn, &discard, discard.count)
+                            _ = Darwin.close(conn)
+                            #else
+                            _ = Glibc.read(conn, &discard, discard.count)
+                            _ = Glibc.close(conn)
+                            #endif
+                        }
+                    }
+                    continuation.resume()
                 }
             }
         }
@@ -434,7 +442,9 @@ struct MemoryV1InstalledPrerequisitesTests {
         // 2. Read-only `.verifyExisting` with lost response MUST report storageUnavailable.
         let receipt = Self.sampleObservation().original
         await #expect(throws: MemoryV1InstalledFailure.storageUnavailable) {
-            try await client.perform(.verifyExisting(original: receipt, previousLaunchID: UUID()))
+            try await client.perform(
+                .verifyExisting(original: receipt, previousLaunchID: receipt.originalLaunchID)
+            )
         }
 
         await dropServer.value
