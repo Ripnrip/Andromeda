@@ -184,6 +184,35 @@ struct MemoryV1InstalledCapabilityTests {
         #expect(await spy.calls() == Calls(identities: 1, retains: 0, reads: 0))
     }
 
+    /// A fetch that fails before storeMemory has not committed a row. That must stay storageUnavailable.
+    /// Cancellation from the same pre-write read must stay cancellation. Neither path may insert.
+    @Test func preStoreFetchFailureIsNotAmbiguous() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-prestore-fetch-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { Issue.record("Scratch pre-store fetch fixture cleanup failed.") }
+        }
+        let container = try SwiftDataContainer.createOnDisk(at: directory.appendingPathComponent("fixture.store"))
+        let identity = try MemoryV1InstalledIdentity(pin: Self.pin(), launchID: Self.launch)
+        let session = Self.session()
+        let failed = try MemoryV1SwiftDataAuthority(
+            appOwnedContainer: container, runningIdentity: identity, session: session,
+            preStoreContentHashFetch: { _ in throw PreStoreFetchFailure() }
+        )
+        await #expect(throws: MemoryV1InstalledFailure.storageUnavailable) {
+            try await failed.retainSynthetic(key: Self.key, session: session)
+        }
+        let cancelled = try MemoryV1SwiftDataAuthority(
+            appOwnedContainer: container, runningIdentity: identity, session: session,
+            preStoreContentHashFetch: { _ in throw CancellationError() }
+        )
+        await #expect(throws: CancellationError.self) {
+            try await cancelled.retainSynthetic(key: Self.key, session: session)
+        }
+        #expect(try await container.count() == 0)
+    }
+
     /// Both native construction and wire decoding reject arbitrary revision/error strings.
     /// The versioned request is decoded from typed fixture bytes, not assembled JSON text.
     @Test func malformedIdentityAndFutureRequestFailClosed() throws {
@@ -272,6 +301,7 @@ struct MemoryV1InstalledCapabilityTests {
         var reads = 0
     }
     private struct Diagnostic: Error { let marker = "synthetic-private-diagnostic-marker" }
+    private struct PreStoreFetchFailure: Error, Sendable {}
 
     /// Actor spy has no persistence, transport, provider, environment or default-store access.
     private actor Authority: MemoryV1InstalledAuthority {

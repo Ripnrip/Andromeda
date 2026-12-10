@@ -172,6 +172,42 @@ struct MemoryV1PrivacyTests {
         #expect(VisibilityFilter.redactSensitiveData(in: redacted) == redacted)
     }
 
+    /// These shapes are not assignment keys. An explicit public or friends label must still become
+    /// internal, and the token text must not survive redaction. The word Bearer alone stays public.
+    @Test("GitHub and bearer tokens stay internal for every exportable suggestion")
+    func gitHubAndBearerTokensCannotEgress() {
+        let payloads = [
+            "ghp_" + String(repeating: "a", count: 16),
+            "github_pat_" + String(repeating: "a", count: 16),
+            "Bearer " + String(repeating: "a", count: 16),
+        ]
+        for payload in payloads {
+            for visibility in [VisibilityClass.public, .friends] {
+                let prepared = VisibilityFilter.prepareForEgress(
+                    narrative: payload, suggestedVisibility: visibility.rawValue
+                )
+                #expect(prepared.visibility == VisibilityClass.internal.rawValue)
+                #expect(!VisibilityFilter.isAllowed(visibility: prepared.visibility, target: .cloudKit))
+                #expect(!VisibilityFilter.isAllowed(visibility: prepared.visibility, target: .export))
+                #expect(!prepared.redactedNarrative.contains("ghp_"))
+                #expect(!prepared.redactedNarrative.contains("github_pat_"))
+                #expect(!prepared.redactedNarrative.contains("Bearer "))
+                #expect(!prepared.redactedNarrative.contains(String(repeating: "a", count: 16)))
+            }
+        }
+        let tagged = VisibilityFilter.prepareForEgress(
+            narrative: "Ordinary note",
+            suggestedVisibility: VisibilityClass.public.rawValue,
+            tags: ["github_pat_" + String(repeating: "a", count: 16)]
+        )
+        #expect(tagged.visibility == VisibilityClass.internal.rawValue)
+        let ordinary = VisibilityFilter.prepareForEgress(
+            narrative: "Bearer of an ordinary note.",
+            suggestedVisibility: VisibilityClass.public.rawValue
+        )
+        #expect(ordinary.visibility == VisibilityClass.public.rawValue)
+    }
+
     /// Prove the actual export boundary refuses stale public/friends labels before lookup
     /// or save. The injected actor has no account/network; SwiftData is explicitly in memory.
     @Test("Prefixed credentials block CloudKit before transport", arguments: [VisibilityClass.public, .friends])

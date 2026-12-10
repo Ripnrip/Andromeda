@@ -298,10 +298,21 @@ public actor MemoryV1SwiftDataAuthority: MemoryV1InstalledAuthority {
     private let running: MemoryV1InstalledIdentity
     private let authorizedSession: MemoryV1InstalledSession
     private let makeID: @Sendable () -> UUID
+    /// Replaces only the content-hash read that happens before `storeMemory`. Production passes nil.
+    private let preStoreContentHashFetch: (@Sendable (String) async throws -> AnimaEpisodicRecordSnapshot?)?
 
     /// Binds only an existing disk authority and session; ephemeral containers are rejected.
     public init(appOwnedContainer: SwiftDataContainer, runningIdentity: MemoryV1InstalledIdentity,
                 session: MemoryV1InstalledSession, makeID: @escaping @Sendable () -> UUID = { UUID() }) throws {
+        try self.init(appOwnedContainer: appOwnedContainer, runningIdentity: runningIdentity, session: session,
+                      makeID: makeID, preStoreContentHashFetch: nil)
+    }
+
+    /// Same disk binding as the public initializer. The fetch closure exists so a test can fail the
+    /// pre-write read without damaging the store. Production construction passes nil and uses the container.
+    init(appOwnedContainer: SwiftDataContainer, runningIdentity: MemoryV1InstalledIdentity,
+         session: MemoryV1InstalledSession, makeID: @escaping @Sendable () -> UUID = { UUID() },
+         preStoreContentHashFetch: (@Sendable (String) async throws -> AnimaEpisodicRecordSnapshot?)?) throws {
         let configurations = appOwnedContainer.modelContainer.configurations
         guard !configurations.isEmpty, configurations.allSatisfy({ !$0.isStoredInMemoryOnly }) else {
             throw MemoryV1InstalledFailure.notReady
@@ -311,6 +322,7 @@ public actor MemoryV1SwiftDataAuthority: MemoryV1InstalledAuthority {
         running = runningIdentity
         authorizedSession = session
         self.makeID = makeID
+        self.preStoreContentHashFetch = preStoreContentHashFetch
     }
 
     /// Returns injected running-app identity only for the authenticated app session.
@@ -326,34 +338,55 @@ public actor MemoryV1SwiftDataAuthority: MemoryV1InstalledAuthority {
         try Task.checkCancellation()
         let narrative = Self.narrative(key)
         let hash = CaptureService.contentHash(for: narrative)
+        // Reads before storeMemory have not committed anything. A failed fetch is storageUnavailable,
+        // not ambiguousWrite. Cancellation and an already-classified failure pass through.
+        let prior: AnimaEpisodicRecordSnapshot?
+        let freshID: UUID
         do {
-            if let existing = try await container.fetchByContentHash(hash) {
-                return try receipt(for: existing, key: key)
+            if let preStoreContentHashFetch {
+                prior = try await preStoreContentHashFetch(hash)
+            } else {
+                prior = try await container.fetchByContentHash(hash)
             }
-            let id = makeID()
-            // Never upsert an ID already in use, even if the injected ID source is defective.
-            guard try await container.fetch(id: id) == nil else {
-                throw MemoryV1InstalledFailure.receiptMismatch
+            if let prior {
+                freshID = prior.id
+            } else {
+                let id = makeID()
+                // Never upsert an ID already in use, even if the injected ID source is defective.
+                guard try await container.fetch(id: id) == nil else {
+                    throw MemoryV1InstalledFailure.receiptMismatch
+                }
+                freshID = id
             }
+        } catch is CancellationError { throw CancellationError() }
+        catch let failure as MemoryV1InstalledFailure { throw failure }
+        catch { throw MemoryV1InstalledFailure.storageUnavailable }
+        if let prior {
+            return try receipt(for: prior, key: key)
+        }
+        do {
+            try await capture.storeMemory(
+                narrative: narrative, project: Self.scope, agent: Self.scope,
+                provenance: Self.provenance, visibility: VisibilityClass.private.rawValue,
+                tags: tags(key, originalLaunchID: running.launchID), id: freshID
+            )
+        } catch CaptureServiceError.storage(.duplicateContentHash) {
+            // A competing same-key admission may have won. Only read/validate that winner.
+            // A miss or a failed reread stays ambiguous: the write may already have landed.
             do {
-                try await capture.storeMemory(
-                    narrative: narrative, project: Self.scope, agent: Self.scope,
-                    provenance: Self.provenance, visibility: VisibilityClass.private.rawValue,
-                    tags: tags(key, originalLaunchID: running.launchID), id: id
-                )
-            } catch CaptureServiceError.storage(.duplicateContentHash) {
-                // A competing same-key admission may have won. Only read/validate that winner.
                 guard let winner = try await container.fetchByContentHash(hash) else {
                     throw MemoryV1InstalledFailure.ambiguousWrite
                 }
                 return try receipt(for: winner, key: key)
-            }
-            // No postcommit cancellation check: the acknowledged original ID is immutable.
-            return MemoryV1InstalledReceipt(originalMemoryID: id, idempotencyKey: key, originalPin: running.pin,
-                                            originalLaunchID: running.launchID)
+            } catch is CancellationError { throw CancellationError() }
+            catch let failure as MemoryV1InstalledFailure { throw failure }
+            catch { throw MemoryV1InstalledFailure.ambiguousWrite }
         } catch is CancellationError { throw CancellationError() }
         catch let failure as MemoryV1InstalledFailure { throw failure }
         catch { throw MemoryV1InstalledFailure.ambiguousWrite }
+        // No postcommit cancellation check: the acknowledged original ID is immutable.
+        return MemoryV1InstalledReceipt(originalMemoryID: freshID, idempotencyKey: key, originalPin: running.pin,
+                                        originalLaunchID: running.launchID)
     }
 
     /// Performs exactly one ID-specific fetch; no creation, content lookup fallback or repair.

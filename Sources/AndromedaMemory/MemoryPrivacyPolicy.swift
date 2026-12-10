@@ -114,7 +114,8 @@ private struct SensitiveFieldScanner {
         // Compile-time literals cannot silently disappear on pattern-construction failure.
         // These match the existing shared visibility vocabulary without importing its storage package.
         let cloak = #/(?i)\[cloak\]|#cloak\b|\bcloak\b|\[secrets?\]|#secrets?\b|\[credentials?\]|#credentials?\b/#
-        let credential = #/(?i)AKIA[0-9A-Z]{16}|aws_secret_access_key|sk-[a-z0-9_-]{20,}|xox[baprs]-[0-9a-z]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/#
+        // GitHub tokens and a bare bearer secret are explicit alternatives. A short "Bearer" word does not match.
+        let credential = #/(?i)AKIA[0-9A-Z]{16}|aws_secret_access_key|sk-[a-z0-9_-]{20,}|xox[baprs]-[0-9a-z]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[a-z0-9]{16,}|github_pat_[a-z0-9_]{16,}|bearer[ \t]+[a-z0-9._~+/=-]{16,}/#
         let assignment = #/(?i)(password|passwd|api[_-]?key|client[_-]?secret|client[_-]?id)\b["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s'"]+)/#
         return text.firstMatch(of: cloak) != nil
             || text.firstMatch(of: credential) != nil

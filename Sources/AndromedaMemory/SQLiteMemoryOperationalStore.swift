@@ -2,6 +2,12 @@ import AndromedaDomain
 import CSQLite
 import Foundation
 
+/// Caps how many `sqlite3_backup_step` calls one legacy copy may make.
+/// Nil uses the production budget. Tests set zero to abort after the partial file exists.
+enum SQLiteLegacyBackupTesting: Sendable {
+    @TaskLocal static var maximumCopySteps: Int?
+}
+
 /// Finite, payload-free failures. SQLite messages, paths and stored values never cross this boundary.
 public enum SQLiteMemoryStoreError: String, Error, Sendable, Equatable {
     case invalidLocation
@@ -419,8 +425,10 @@ public actor SQLiteMemoryOperationalStore: MemoryOperationalStore {
     /// Copies the committed database, including WAL frames, through a sibling connection.
     /// The reserved writer cannot be the backup source: SQLite refuses `sqlite3_backup_step` while that
     /// connection holds `BEGIN IMMEDIATE`, and a raw main-file copy would omit committed WAL frames.
-    /// The sibling only reads. The reservation blocks new writers. Failure retains the artifact and
-    /// leaves the original transaction untouched; the backup is never overwritten or deleted.
+    /// The sibling only reads. The reservation blocks new writers. The copy stays under a partial name
+    /// until the backup finishes, the copy leaves WAL mode, and that file is fsynced. Only then is it
+    /// renamed to the finished backup name. An aborted copy is removed, so a restore cannot drop
+    /// committed pages by opening a partial file. A finished backup is never overwritten or deleted.
     private static func createLegacyBackup(from reservedWriter: OpaquePointer, url: URL, version: SQLiteMemorySchemaVersion) throws {
         guard sqlite3_get_autocommit(reservedWriter) == 0 else { throw SQLiteMemoryStoreError.backupFailed }
         // Read-write open is required to attach an existing WAL index. This connection never executes a write.
@@ -435,25 +443,40 @@ public actor SQLiteMemoryOperationalStore: MemoryOperationalStore {
             throw SQLiteMemoryStoreError.backupBudgetExceeded
         }
         let directory = url.deletingLastPathComponent().appending(path: "legacy", directoryHint: .isDirectory)
-        let backupURL = directory.appending(path: "memory-schema-v\(version.rawValue)-\(UUID().uuidString).sqlite3")
+        let identity = UUID().uuidString
+        let partialURL = directory.appending(path: "memory-schema-v\(version.rawValue)-\(identity).sqlite3.partial")
+        let finishedURL = directory.appending(path: "memory-schema-v\(version.rawValue)-\(identity).sqlite3")
+        var published = false
+        defer {
+            if !published {
+                let path = partialURL.path
+                try? FileManager.default.removeItem(atPath: path)
+                try? FileManager.default.removeItem(atPath: path + "-wal")
+                try? FileManager.default.removeItem(atPath: path + "-shm")
+            }
+        }
         do {
             try FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )
-            try Data().write(to: backupURL, options: .withoutOverwriting)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+            try Data().write(to: partialURL, options: .withoutOverwriting)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: partialURL.path)
         } catch { throw SQLiteMemoryStoreError.backupFailed }
         let destination: OpaquePointer
-        do { destination = try openDatabase(at: backupURL) }
+        do { destination = try openDatabase(at: partialURL) }
         catch { throw SQLiteMemoryStoreError.backupFailed }
-        defer { sqlite3_close_v2(destination) }
+        var openDestination: OpaquePointer? = destination
+        defer {
+            if let openDestination { sqlite3_close_v2(openDestination) }
+        }
         guard let backup = sqlite3_backup_init(destination, "main", source, "main") else {
             throw SQLiteMemoryStoreError.backupFailed
         }
         var finished = false
         defer { if !finished { sqlite3_backup_finish(backup) } }
         // No retries on BUSY/LOCKED. Size and step budgets prevent an unbounded backup loop.
-        for _ in 0..<4_096 {
+        let maximumSteps = SQLiteLegacyBackupTesting.maximumCopySteps ?? 4_096
+        for _ in 0..<maximumSteps {
             try Task.checkCancellation()
             let result = sqlite3_backup_step(backup, 256)
             if result == SQLITE_DONE {
@@ -464,10 +487,15 @@ public actor SQLiteMemoryOperationalStore: MemoryOperationalStore {
                 do { try execute("PRAGMA journal_mode = DELETE;", in: destination) }
                 catch { throw SQLiteMemoryStoreError.backupFailed }
                 do {
-                    let file = try FileHandle(forWritingTo: backupURL)
+                    let file = try FileHandle(forWritingTo: partialURL)
                     defer { try? file.close() }
                     try file.synchronize()
                 } catch { throw SQLiteMemoryStoreError.backupFailed }
+                sqlite3_close_v2(destination)
+                openDestination = nil
+                do { try FileManager.default.moveItem(at: partialURL, to: finishedURL) }
+                catch { throw SQLiteMemoryStoreError.backupFailed }
+                published = true
                 return
             }
             guard result == SQLITE_OK else { throw SQLiteMemoryStoreError.backupFailed }
