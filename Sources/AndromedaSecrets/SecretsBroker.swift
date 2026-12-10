@@ -28,7 +28,7 @@ public struct SecretLeaseReceipt: Sendable, Equatable {
 }
 
 /// Errors from lease resolve. Messages never include secret values.
-public enum SecretsBrokerError: Error, Equatable, LocalizedError {
+public enum SecretsBrokerError: Error, Equatable, Sendable, LocalizedError {
     case leaseDenied
     case leaseExpired
     case leaseUnknown
@@ -141,25 +141,30 @@ public actor SecretsBroker {
         return SecretLeaseReceipt(leaseID: leaseID, granted: true, capability: record.capability)
     }
 
-    /// Resolves secret bytes for an active lease once, then consumes the lease.
-    /// Call-time only — do not cache the returned value beyond the immediate upstream call.
+    /// Resolves secret bytes for an active lease once.
+    ///
+    /// The record is removed before the provider is awaited. A second overlapping
+    /// call throws `leaseUnknown` and does not receive bytes. If the provider
+    /// throws, the lease stays consumed and the error is `secretUnavailable`;
+    /// retry with a new `issueLease`. Call-time only — do not cache the returned
+    /// value beyond the immediate upstream call.
     public func resolve(_ leaseID: LeaseID) async throws -> String {
         guard let provider else {
             logDecision("🔐 resolve denied", capability: nil, detail: "deny_all")
             throw SecretsBrokerError.leaseDenied
         }
-        guard let record = leases[leaseID.rawValue] else {
+        // Consume before the suspension. Actor reentrancy would otherwise let a
+        // second resolve pass the same checks and return the secret too.
+        guard let record = leases.removeValue(forKey: leaseID.rawValue) else {
             logDecision("🔐 resolve denied", capability: nil, detail: "unknown_lease")
             throw SecretsBrokerError.leaseUnknown
         }
         if record.expiresAt <= clock() {
-            leases.removeValue(forKey: leaseID.rawValue)
             logDecision("🔐 resolve denied", capability: record.capability, detail: "expired")
             throw SecretsBrokerError.leaseExpired
         }
         do {
             let value = try await provider.secret(for: record.reference)
-            leases.removeValue(forKey: leaseID.rawValue)
             logDecision("🔐 resolve ok", capability: record.capability, detail: "consumed")
             return value
         } catch {

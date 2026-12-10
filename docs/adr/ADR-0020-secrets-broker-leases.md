@@ -21,7 +21,10 @@ Evolve `SecretsBroker` (additive API) to:
 3. `issueLease(for:)` probes presence via the provider, then records a short-lived
    lease without returning secret bytes.
 4. `authorize(leaseID:)` reports whether the lease is still active.
-5. `resolve(leaseID:)` returns secret bytes once at call time, then consumes the lease.
+5. `resolve(leaseID:)` removes the lease before awaiting the provider, then
+   returns secret bytes to that caller only. An overlapping `resolve` throws
+   `leaseUnknown` and does not receive bytes. A provider error throws
+   `secretUnavailable` and does not restore the lease.
 6. Bound active leases and require a positive finite TTL.
 7. Omit `write.too` from this slice.
 
@@ -35,3 +38,5 @@ Evolve `SecretsBroker` (additive API) to:
   slice; migration onto leases is follow-up integrator work (see PR #113 read-policy
   integration packet).
 - Does not register live client capabilities or change MCP hub validation yet.
+- A resolve attempt consumes the lease whether the provider returns or throws.
+  Retry is a new `issueLease`.
