@@ -5,7 +5,7 @@ import Foundation
 /// Standalone native fixture compiled only by the authorized test coordinator.
 /// The normal package target does not contain a second executable or spawn a compiler.
 @main
-private enum MemoryNativeChildFixture {
+enum MemoryNativeChildFixture {
     /// Emit readiness only after installing the requested signal behavior.
     static func main() {
         switch CommandLine.arguments.dropFirst().first {

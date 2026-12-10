@@ -35,7 +35,7 @@ The root package registers the authored HomeCore/HUDCore test targets and declar
 
 This composition adds no persisted field, wire format, configuration-file schema, store metadata or on-disk migration beyond the explicitly documented lane contracts. `ProjectionRetryPass`, app activation and lifecycle state are in-memory APIs only. Existing ordinary records are untouched. The retry-v2 log, additive scope migration, internal-privacy reader policy, minimized sync metadata and synthetic installed-row/report versions each retain their own explicit migration and rollback rules. No migration is executed by this source task.
 
-Legacy direct-route/dashboard/ingress consumers must migrate to reviewed capability composition or remain unavailable. Historical tests expecting enabled Git-backed writes or an interpreter runner are intentionally incompatible with this withdrawn capability and must not be run as acceptance of the new native-leaf contract. The new focused refusal tests use scratch state and fail-if-called runners; no Git initialization or remote probe is needed.
+Legacy direct-route/dashboard/ingress consumers must migrate to reviewed capability composition or remain unavailable. Historical Git-backed write tests now expect `executionCapabilityUnavailable` before telemetry or mutation. Frontmatter and agent-id checks call the retained pure helpers directly. Neither is acceptance of an enabled writer or an interpreter runner. The new focused refusal tests use scratch state and fail-if-called runners; no Git initialization or remote probe is needed.
 
 ## Rollback and evidence
 
