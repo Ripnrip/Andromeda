@@ -8,6 +8,7 @@ import { Wordmark } from "@/components/wordmark"
 import { StatusDot } from "@/components/status-dot"
 import { TerminalPreview } from "@/components/terminal-preview"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { MotionSpecimens } from "@/components/motion-specimens"
 
 // Live tokens — read the active CSS variable, so the swatch always shows
 // whichever theme (dark / light) is currently applied to <html>.
@@ -177,6 +178,14 @@ export default function DesignPage() {
               </div>
             ))}
           </div>
+        </Block>
+
+        {/* Motion */}
+        <Block
+          title="Motion"
+          desc="Every specimen in AndromedaUI is a state machine with a look, not a one-off animation. Toggle MotionState, playback speed, or freeze frames to inspect the eight core primitives and their five canonical timing curves."
+        >
+          <MotionSpecimens />
         </Block>
 
         {/* Terminal */}

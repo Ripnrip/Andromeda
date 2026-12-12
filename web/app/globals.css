@@ -215,8 +215,93 @@
   .animate-marquee,
   .animate-drift,
   .animate-orbital,
-  .animate-pan {
+  .animate-pan,
+  .andromeda-motion-anim {
     animation: none !important;
+  }
+}
+
+/* AndromedaUI CoreAnimations.swift — canonical specimen keyframes */
+@keyframes andromeda-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 6px var(--specimen-tint, var(--signal));
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.92);
+    box-shadow: 0 0 18px var(--specimen-tint, var(--signal));
+  }
+}
+
+@keyframes andromeda-breathe-ring {
+  0%,
+  100% {
+    transform: scale(0.85);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.25;
+  }
+}
+
+@keyframes andromeda-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes andromeda-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes andromeda-constellation-cell {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+@keyframes andromeda-shimmer-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes andromeda-timing-dot {
+  0%,
+  100% {
+    left: 0%;
+  }
+  50% {
+    left: calc(100% - 0.75rem);
+  }
+}
+
+@keyframes andromeda-timing-linear {
+  from {
+    left: 0%;
+  }
+  to {
+    left: calc(100% - 0.75rem);
   }
 }
 
