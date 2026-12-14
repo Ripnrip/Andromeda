@@ -42,10 +42,10 @@ export const PILLARS: Pillar[] = [
     short: "Anima",
     icon: Brain,
     status: "partial",
-    tagline: "Graph-native memory fabric",
+    tagline: "Event-sourced memory fabric",
     description:
-      "Append-first into a local hot store; curated vault + rebuildable indexes behind the curtain. Clients call memory.store and memory.recall. Provenance stays; index failure never erases the source.",
-    capabilities: ["memory.recall", "memory.store", "memory.journal", "project.state.*"],
+      "Append-first capture into SQLite + JSONL (AndromedaMemory) and SwiftData (MemoryKit), with async Markdown and Qdrant projections behind a durable retry queue. Clients call memory.store and memory.recall; Ladybug graph serve and real embeddings remain in progress.",
+    capabilities: ["memory.store", "memory.recall", "memory.ingress", "memory-chain.prove"],
   },
   {
     index: 2,
@@ -56,8 +56,8 @@ export const PILLARS: Pillar[] = [
     status: "partial",
     tagline: "One supervised tool surface",
     description:
-      "Registry, health monitoring, and subprocess containment bend the tool surface back into view. A single supervised MCP host replacing per-terminal sprawl is the target; shared consolidation is not complete.",
-    capabilities: ["mcp.registry", "mcp.scan", "mcp.health"],
+      "AndromedaMCPHub multiplexes upstream servers over Unix sockets with UpstreamSupervisor and andromeda-mcp-shim, alongside bearer-authenticated shared memory MCP endpoints. Full per-terminal cutover and hub secret injection remain in progress.",
+    capabilities: ["mcp.hub", "mcp.shim", "mcp.health"],
   },
   {
     index: 3,
@@ -65,11 +65,11 @@ export const PILLARS: Pillar[] = [
     name: "Skills",
     short: "Registry",
     icon: Boxes,
-    status: "spec",
+    status: "partial",
     tagline: "A home for agent skills",
     description:
-      "One registry surface for skill discovery and invocation is specified, not complete. Downloadable lessons are resources, not proof that agents can invoke skills through this pillar.",
-    capabilities: ["skill.list", "skill.invoke"],
+      "Observe-only SkillRegistry in MemoryKit scans skill directories with typed failure reporting (checkpoint, knowledge-sync, close, graphify). Invocation, fan-out, and HUD/CLI skill.list wiring are not yet built.",
+    capabilities: ["skill.scan", "skill.list", "skill.invoke"],
   },
   {
     index: 4,
@@ -80,7 +80,7 @@ export const PILLARS: Pillar[] = [
     status: "partial",
     tagline: "Capabilities in, providers out",
     description:
-      "Clients ask for capabilities, never provider brands. The implemented single-provider proxy supports prompt caching and usage analytics; broader routing remains incomplete.",
+      "Clients ask for capabilities, never provider brands. AndromedaGateway + AndromedaAutoCache ship a single-provider Anthropic prompt-cache proxy (/v1/messages, /metrics, /savings); multi-provider routing and write.too remain specified.",
     capabilities: ["write.too", "route.capability", "usage.metrics"],
   },
   {
@@ -89,11 +89,11 @@ export const PILLARS: Pillar[] = [
     name: "Secrets Broker",
     short: "Vault",
     icon: KeyRound,
-    status: "spec",
+    status: "partial",
     tagline: "Keys never touch client env",
     description:
-      "The target: stable proxy IDs resolve to Keychain-backed secrets server-side, with credentials injected at call time rather than into client environments. The full broker contract is not declared shipped.",
-    capabilities: ["slack_proxy", "github_proxy", "write.too"],
+      "Keychain-backed SecretsBroker capability leases (issue, authorize, one-shot resolve) are shipped for github_proxy and slack_proxy with fail-closed defaults and privacy-safe logging. MCP hub secret injection and write.too remain unbuilt.",
+    capabilities: ["github_proxy", "slack_proxy", "write.too"],
   },
   {
     index: 6,
@@ -104,7 +104,7 @@ export const PILLARS: Pillar[] = [
     status: "partial",
     tagline: "Every daemon on the record",
     description:
-      "LaunchAgents, plists, and runtime state become first-class entities with a health pulse and telemetry. Observation is partial; full centralization and typed Swift mutation remain incomplete.",
+      "LaunchEntityRegistry, AndromedaHostOps, AndromedaPowerKit, and FleetCommands observe LaunchAgents, plists, and power leases with a health pulse. Full lifecycle centralization and typed mutation remain incomplete.",
     capabilities: ["fleet.roster", "fleet.health", "fleet.telemetry"],
   },
 ]
@@ -118,28 +118,27 @@ export type CurtainRow = {
 export const CURTAIN: CurtainRow[] = [
   {
     id: "memory.recall",
-    hides: "Hot-store recall and document fallback; broader indexing remains incomplete",
+    hides: "SQLite/SwiftData hot-store recall, document fallback, and partial semantic indexing",
     neverSees: "Store paths, index brands",
   },
   {
     id: "memory.store",
-    hides: "Append-first capture; later document materialization is a target",
-    neverSees: "Write path internals, materialization schedule",
+    hides: "Append-first capture + async MarkdownVault and Qdrant projections via DurableRetryQueue",
+    neverSees: "Write path internals, projection retry schedule",
   },
-
   {
-    id: "project.state.*",
-    hides: "Project-state routing and operator adapters",
-    neverSees: "Tracker brand names in menus",
+    id: "memory.ingress",
+    hides: "Bearer-authenticated Letta core-memory ingress routed into the shared runtime",
+    neverSees: "Backing store credentials or internal sink wiring",
   },
   {
     id: "slack_proxy",
-    hides: "Specified broker mediation with server-owned credentials",
+    hides: "Keychain-backed SecretsBroker leases + read-only CuratedToolBroker mediation (MCP hub injection pending)",
     neverSees: "Raw credentials or client environment values",
   },
   {
     id: "github_proxy",
-    hides: "Specified broker mediation with server-owned credentials",
+    hides: "Keychain-backed SecretsBroker leases + read-only CuratedToolBroker mediation (MCP hub injection pending)",
     neverSees: "Raw credentials or authentication dumps",
   },
   {
