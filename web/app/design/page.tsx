@@ -183,7 +183,7 @@ export default function DesignPage() {
         {/* Motion */}
         <Block
           title="Motion"
-          desc="Every specimen in AndromedaUI is a state machine with a look, not a one-off animation. Toggle MotionState, playback speed, or freeze frames to inspect the eight core primitives and their five canonical timing curves."
+          desc="Every specimen in AndromedaUI is a state machine with a look, not a one-off animation. Filter across Core, Extended, and Transitions (24 specimens from CoreAnimations, ExtendedAnimations, and TransitionAnimations), toggle MotionState, playback speed, or freeze frames."
         >
           <MotionSpecimens />
         </Block>
