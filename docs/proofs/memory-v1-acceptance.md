@@ -4,6 +4,8 @@
 
 The [Swift harness](../../scripts/MemoryV1Acceptance.swift) calls a versioned capability client, never a database. The [native capability](../../Packages/MemoryKit/Sources/MemoryKit/Curtain/MemoryV1InstalledCapability.swift) accepts the existing app-owned on-disk authority and an injected trusted session; it cannot create/open a store. The [CLI endpoint](../../Sources/AndromedaCLI/MemoryV1Commands.swift) forwards to the running attested Home app over the same-user Unix socket; when no attested app is listening it returns `notReady` (exit 2) without opening a store or launching an app. Root registration is wired. Neither registration nor a successful process exit is installed acceptance.
 
+For the step-by-step operator walkthrough, Mermaid diagrams, and troubleshooting exit map, see the [Memory v1 testing pass runbook](memory-v1-testing-pass.md).
+
 The [identity ADR](../adr/2026-11-30-memory-installed-identity.md) is normative for trust, lifecycle, versioned wire/report/row encoding, compatibility and non-destructive migration. The [composition ADR](../adr/2026-11-30-memory-hardening-composition.md) records lifecycle and test-target integration. No SwiftData model, lockfile or configuration format was changed; the root manifest only registers focused test targets and direct test dependencies.
 
 ## Modes and effects

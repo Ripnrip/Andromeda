@@ -2,6 +2,29 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-14 — Memory v1 trust chain & installed acceptance runbook (twinkie)
+
+**Tone hat:** Archivist with a compass
+**Commit message of the day:** `docs(memory): add Memory v1 visual testing runbook and twinkie changelog entry`
+**Steps taken (UTC):** Reconciled the full Memory v1 arc from the 2026-11-30 fail-closed seam through the 2026-12-10 activation prerequisites (`f5305cf`), degraded-recall HUD fix (`3e5eb4f`, macOS CI run `48636539122` green), and secondary-Mac fail-closed provisioning check; documented the end-to-end operator testing pass with Mermaid trust-chain, sequence, and exit-code diagrams.
+
+### Added
+- `docs/proofs/memory-v1-testing-pass.md` — plain-language origin recap, three Mermaid diagrams (trust chain, Launch #1 -> manual restart -> Launch #2 sequence, and troubleshooting exit map), copy-paste macOS 14+ GUI `Aqua` runbook (`install-cli`, `install-app --revision`, `memory-v1-store provision`/`inspect-pin`, `exercise`, manual quit/relaunch, `verify-existing`), and dated execution log.
+- Cross-link from `docs/proofs/memory-v1-acceptance.md` to the new visual testing runbook while preserving the formal fail-closed contract verbatim.
+
+### Verified
+- macOS CI (`CI / Build & Test (macOS)`, run `48636539122`) green on `3e5eb4f` covering the four trust prerequisites (`AppBundleInstaller --revision`, `MemoryV1BuildAttestation`, `MemoryV1StoreIdentityStore`, `MemoryV1UnixServer`/`Client`) and the HUD degraded-recall fix.
+- Fail-closed provisioning verified on a secondary macOS host without a pre-existing hot store: `install-app --revision` + `codesign --verify --deep --strict` passed, and `memory-v1-store provision` refused to fabricate a store (`storageUnavailable`, exit `1`).
+
+### Not done yet
+- Live installed acceptance pass (`provision` -> `inspect-pin` -> `exercise` -> manual quit/relaunch -> `verify-existing`) on a macOS 14+ GUI desktop host owning the live `anima-hot.store`, plus egress/replication proof and PR #120 merge gate.
+
+### Reflection
+- We spent two weeks refusing to fake a green checkmark — sealing the revision into `Info.plist`, checking `SecCode` around an open FD hash, pinning a `0600` sidecar to `NSStoreUUID`, and keeping the socket off until all four agree. Writing the map back down makes it obvious why every bolt is there before we turn the key.
+
+### Easter egg
+- Fake "installed" SQLite handles opened by the CLI: 0. Sidecars pinned to the real `NSStoreUUID` waiting for Launch #1: ready when the Mac is.
+
 ## Unreleased — Memory hardening candidate
 
 - Implemented source changes for trusted-principal memory ingress, default-private/internal policy, ambiguous journal append containment, bounded durable projection retries, complete operational scope persistence, and atomic Markdown publication.
