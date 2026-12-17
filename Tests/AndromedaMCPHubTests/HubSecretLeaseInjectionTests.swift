@@ -389,8 +389,10 @@ struct HubSecretLeaseInjectionTests: Sendable {
 
     @Test("MCPHub.start injects brokered secrets into spawned server and fails closed when denied")
     func mcpHubStartUsesSecretsBroker() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("andromeda-hub-lease-e2e-\(UUID().uuidString)")
+        // Keep the Unix socket directory short so `<dir>/github.sock` stays well
+        // below macOS's 104-byte `sockaddr_un.sun_path` cap (unlike `/var/folders/...`).
+        let tempDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("ah-lease-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
