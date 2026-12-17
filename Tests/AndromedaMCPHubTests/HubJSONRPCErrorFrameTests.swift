@@ -1,4 +1,5 @@
 @testable import AndromedaMCPHub
+import AndromedaSecrets
 import Foundation
 import Testing
 
@@ -188,6 +189,12 @@ struct HubEventCoverageTests {
             .idNamespaced(serverID: "memory", connection: "HubEventSwitchCoverage"),
             .cancelledRequestIDRewritten(serverID: "memory", connection: "c1"),
             .stderrDrained(serverID: "memory", bytes: 128, tail: "stdio ready"),
+            .secretLeaseInjected(
+                serverID: "github",
+                capability: .githubProxy,
+                environmentKey: "GITHUB_PERSONAL_ACCESS_TOKEN"
+            ),
+            .secretLeaseDenied(serverID: "slack", capability: .slackProxy, reason: .leaseDenied),
         ]
     }
 
