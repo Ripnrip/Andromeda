@@ -71,7 +71,7 @@ export function GraphVector() {
                 — {LIBRARIAN.answers}
               </p>
             </div>
-            <ul className="flex-1 space-y-3">
+            <ul className="flex flex-1 flex-col gap-3">
               {LIBRARIAN.duties.map((duty, i) => (
                 <li key={i} className="flex items-start gap-3">
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10">

@@ -8,9 +8,9 @@ export function HonestStatus() {
     <section id="status" className="relative border-t border-border/60 py-20">
       <div className="mx-auto max-w-6xl px-6">
         <SectionHeading
-          eyebrow="Honest status · 2026-07-19 baseline"
+          eyebrow="Honest status · 2026-12-14 git audit"
           title="What is and isn't shipped"
-          desc="A conservative implementation baseline, not a live health check. Partial and specified work stay visible — no greenwashing."
+          desc="Audited directly against main (including SecretsBroker capability leases, MCPHub, SkillRegistry observe, and ProjectionRuntime). Partial and specified work stay visible — no greenwashing."
         />
 
         <div className="mt-12 grid gap-4 lg:grid-cols-3">
