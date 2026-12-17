@@ -435,6 +435,96 @@ struct HubSecretLeaseInjectionTests: Sendable {
         )
     }
 
+    @Test("cancelPendingLaunch aborts in-flight secret launch before spawn and preserves running upstreams")
+    func cancelPendingLaunchAbortsBeforeSpawnAndPreservesRunningUpstream() async {
+        // 1. In-flight launch whose provider ignores cancellation and still returns
+        //    a secret after cancelPendingLaunch() must NOT spawn a child process.
+        let gate = NonCancellableGateProvider(value: "late-resolved-secret")
+        let broker = SecretsBroker(provider: gate, catalog: [.githubProxy: githubRef])
+        let host = RecordingHost()
+        let supervisor = UpstreamSupervisor(
+            config: makeServer(),
+            host: host,
+            telemetry: HubTelemetry(jsonlPath: "/tmp/andromeda-mcp-hub-cancel-pending-test.jsonl"),
+            secretsBroker: broker
+        )
+        defer { supervisor.forgetForTeardown() }
+
+        let launchTask = Task { await supervisor.ensureRunningAsync() }
+        await gate.waitUntilBlocked()
+
+        supervisor.cancelPendingLaunch(preventFutureLaunches: true)
+        await gate.releaseAll()
+
+        let pipes = await launchTask.value
+        #expect(pipes == nil)
+        #expect(supervisor.livePipes() == nil)
+        #expect(host.recordedEnvironments.isEmpty)
+
+        // Subsequent launch attempts after preventFutureLaunches stay blocked.
+        #expect(await supervisor.ensureRunningAsync() == nil)
+        #expect(host.recordedEnvironments.isEmpty)
+
+        // 2. An already-running upstream stays live across cancelPendingLaunch().
+        let runningHost = RecordingHost()
+        let runningBroker = SecretsBroker(
+            provider: InMemorySecretProvider(values: [githubRef: "already-running-secret"]),
+            catalog: [.githubProxy: githubRef]
+        )
+        let runningSupervisor = UpstreamSupervisor(
+            config: makeServer(id: "github-live"),
+            host: runningHost,
+            telemetry: HubTelemetry(jsonlPath: "/tmp/andromeda-mcp-hub-preserve-live-test.jsonl"),
+            secretsBroker: runningBroker
+        )
+        defer { runningSupervisor.forgetForTeardown() }
+
+        #expect(await runningSupervisor.ensureRunningAsync() != nil)
+        runningSupervisor.cancelPendingLaunch(preventFutureLaunches: true)
+        #expect(runningSupervisor.livePipes() != nil)
+        #expect(runningHost.recordedEnvironments.count == 1)
+    }
+
+    @Test("MCPHub.stop cancels pending respawn secret launch without spawning an orphan process")
+    func mcpHubStopCancelsPendingRespawnLaunch() async throws {
+        let tempDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("ah-stop-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let gate = NonCancellableGateProvider(value: "late-hub-respawn-secret")
+        let broker = SecretsBroker(provider: gate, catalog: [.githubProxy: githubRef])
+        let host = RecordingHost()
+        let config = MCPHubConfiguration(
+            socketDirectory: tempDir.path,
+            logDirectory: tempDir.path,
+            servers: [makeServer(id: "github")]
+        )
+        let hub = MCPHub(
+            configuration: config,
+            processHost: host,
+            telemetry: HubTelemetry(jsonlPath: tempDir.appendingPathComponent("stop.jsonl").path),
+            secretsBroker: broker
+        )
+
+        let startTask = Task {
+            try await hub.start()
+        }
+        await gate.waitUntilBlocked()
+
+        // Stop the hub while the supervisor's in-flight launch is awaiting secret lookup.
+        hub.stop()
+        await gate.releaseAll()
+
+        do {
+            try await startTask.value
+            Issue.record("expected MCPHub.start() to fail after stop() cancelled pending launch")
+        } catch let error as MCPHub.MCPHubError {
+            #expect(error == .upstreamSpawnFailed("github"))
+        }
+        #expect(host.recordedEnvironments.isEmpty)
+    }
+
     // MARK: - Telemetry privacy & stderr token redaction
 
     @Test("lease telemetry events carry curtain metadata only and cover all failure reasons")
@@ -589,5 +679,53 @@ private final class ManualTestClock: @unchecked Sendable {
 
     func advance(_ seconds: TimeInterval) {
         lock.withLock { date.addTimeInterval(seconds) }
+    }
+}
+
+/// Suspends inside `secret(for:)` without reacting to task cancellation (mirroring a
+/// blocking Keychain read that cannot interrupt `SecItemCopyMatching`), proving that
+/// `cancelPendingLaunch` / `MCPHub.stop()` still aborts before `host.launch(...)`.
+private actor NonCancellableGateProvider: SecretProviding {
+    private let value: String
+    private var released = false
+    private var hasBlocked = false
+    private var blockedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<String, Never>] = []
+
+    init(value: String) {
+        self.value = value
+    }
+
+    func waitUntilBlocked() async {
+        if hasBlocked { return }
+        await withCheckedContinuation { continuation in
+            blockedWaiters.append(continuation)
+        }
+    }
+
+    func releaseAll() {
+        released = true
+        let pending = releaseWaiters
+        releaseWaiters.removeAll()
+        for waiter in pending {
+            waiter.resume(returning: value)
+        }
+    }
+
+    func secret(for reference: SecretReference) async throws -> String {
+        if released { return value }
+        hasBlocked = true
+        let waiters = blockedWaiters
+        blockedWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+        return await withCheckedContinuation { continuation in
+            if released {
+                continuation.resume(returning: value)
+            } else {
+                releaseWaiters.append(continuation)
+            }
+        }
     }
 }

@@ -122,6 +122,8 @@ public final class UpstreamSupervisor: @unchecked Sendable {
     private var _pipes: UpstreamPipes?
     private var inFlightLaunch: Task<UpstreamPipes?, Never>?
     private var generation: UInt64 = 0
+    /// Cleared on hub `stop()` so racing respawn waiters cannot launch after shutdown.
+    private var acceptingLaunches = true
     private var restartCount = 0
     private let maxRestarts: Int
     private var backoff: TimeInterval = 1
@@ -247,6 +249,11 @@ public final class UpstreamSupervisor: @unchecked Sendable {
                 return nil
             }
 
+            // Abort before spawning if hub shutdown or upstream exit superseded this launch.
+            guard !Task.isCancelled, isCurrentLaunchGeneration(launchGeneration) else {
+                return nil
+            }
+
             // Secrets stay strictly local to this single launch call.
             var mergedEnvironment = config.environment
             for (key, value) in injectedEnv {
@@ -270,6 +277,9 @@ public final class UpstreamSupervisor: @unchecked Sendable {
 
     /// Evaluates restart budget, rearm cooldown, and backoff window. Caller holds `lock`.
     private func canAttemptLaunchLocked() -> Bool {
+        guard acceptingLaunches else {
+            return false
+        }
         if restartCount >= maxRestarts {
             // Emit once. The old guard logged exhausted on every shim
             // reconnect, which filled the jsonl and never recovered.
@@ -303,7 +313,7 @@ public final class UpstreamSupervisor: @unchecked Sendable {
 
     private func finishAsyncLaunch(pipes: UpstreamPipes, launchGeneration: UInt64) -> UpstreamPipes? {
         lock.lock()
-        guard generation == launchGeneration else {
+        guard generation == launchGeneration, acceptingLaunches else {
             lock.unlock()
             try? pipes.stdin.close()
             try? pipes.stdout.close()
@@ -359,15 +369,41 @@ public final class UpstreamSupervisor: @unchecked Sendable {
         _ = try? _pipes?.stdin.write(contentsOf: data)
     }
 
+    private func isCurrentLaunchGeneration(_ launchGeneration: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return generation == launchGeneration && acceptingLaunches
+    }
+
+    /// Cancels any in-flight async launch (e.g., awaiting `SecretsBroker` lease
+    /// resolution) without disturbing an upstream that is already running.
+    public func cancelPendingLaunch(preventFutureLaunches: Bool = false) {
+        let pending: Task<UpstreamPipes?, Never>? = lock.withLock {
+            if preventFutureLaunches {
+                acceptingLaunches = false
+            }
+            guard let existing = inFlightLaunch else {
+                return nil
+            }
+            generation &+= 1
+            inFlightLaunch = nil
+            return existing
+        }
+        pending?.cancel()
+    }
+
     /// Test/teardown hook.
     public func forgetForTeardown() {
-        lock.lock(); defer { lock.unlock() }
-        generation &+= 1
-        inFlightLaunch?.cancel()
-        inFlightLaunch = nil
-        _pipes = nil
-        restartCount = 0
-        exhaustedSince = nil
-        nextEligibleLaunchAt = nil
+        let pending: Task<UpstreamPipes?, Never>? = lock.withLock {
+            generation &+= 1
+            acceptingLaunches = true
+            let existing = inFlightLaunch
+            inFlightLaunch = nil
+            _pipes = nil
+            restartCount = 0
+            exhaustedSince = nil
+            nextEligibleLaunchAt = nil
+            return existing
+        }
+        pending?.cancel()
     }
 }
