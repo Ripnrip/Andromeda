@@ -2,135 +2,161 @@ import AndromedaDomain
 import AndromedaMemory
 import Foundation
 
-/// Projects memories into a Qdrant vector collection over HTTP.
-///
-/// Each project receives its own collection named `andromeda-memories-<projectID>`.
-/// Private memories are rejected. Network or Qdrant errors are thrown so the
-/// caller can emit a `retryableFailure` receipt and retry later.
+/// Finite failures never embed URLs, paths, content, or remote diagnostic bodies.
+public enum QdrantProjectionError: Error, Sendable, Equatable {
+    case invalidURL, encodingFailed, transportFailure, rejectedResponse
+    case responseTooLarge, invalidVector, payloadTooLarge
+}
+
+/// Rebuildable vector projection. Direct callers get the same local-only floor as
+/// routed callers: private/internal, cloak and credential-bearing records never egress.
 public actor QdrantProjection: MemoryProjectionSink {
     public nonisolated let sinkID = "memory.projection.qdrant"
     public nonisolated let schemaVersion = "memory.projection.qdrant.v1"
-
+    public typealias Transport = @Sendable (URLRequest) async throws -> Void
     private let baseURL: URL
     private let embeddingProvider: any EmbeddingProvider
-    private let urlSession: URLSession
+    private let transport: Transport
 
+    private struct Collection: Encodable {
+        struct Vectors: Encodable { let size: Int; let distance: String }
+        let vectors: Vectors
+    }
+    private struct Upsert: Encodable {
+        struct Payload: Encodable {
+            let memory_id: String
+            let kind: MemoryKind
+            let privacy: PrivacyLevel
+            let summary: String
+            let content: String
+            let tags: [String]
+            let checksum: String
+            let created_at: String
+        }
+        struct Point: Encodable { let id: String; let vector: [Float]; let payload: Payload }
+        let points: [Point]
+    }
+
+    /// An injected transport can fail-if-called without constructing network fixtures.
     public init(
-        baseURL: URL,
-        embeddingProvider: any EmbeddingProvider,
-        urlSession: URLSession = .shared
+        baseURL: URL, embeddingProvider: any EmbeddingProvider,
+        urlSession: URLSession = .shared, transport: Transport? = nil
     ) {
         self.baseURL = baseURL
         self.embeddingProvider = embeddingProvider
-        self.urlSession = urlSession
-    }
-
-    public nonisolated func accepts(_ record: MemoryRecord) -> Bool {
-        record.privacyLevel != .private
-    }
-
-    public func write(record: MemoryRecord) async throws -> MemoryWriteReceipt {
-        guard let projectID = record.scope.projectID else {
-            return MemoryWriteReceipt(
-                memoryID: record.memoryID,
-                sinkID: sinkID,
-                schemaVersion: schemaVersion,
-                checksum: record.checksum,
-                status: .skipped,
-                verification: .unsupported
-            )
+        self.transport = transport ?? { request in
+            do {
+                let (bytes, response) = try await urlSession.bytes(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode) ||
+                        (http.statusCode == 409 && request.url?.path.hasSuffix("/points") == false) else {
+                    throw QdrantProjectionError.rejectedResponse
+                }
+                // Response content is not used. Bound small acknowledgement bodies;
+                // this is not per-byte bulk pipe ingestion or a retained response dump.
+                var count = 0
+                for try await _ in bytes {
+                    try Task.checkCancellation()
+                    count += 1
+                    guard count <= 65_536 else { throw QdrantProjectionError.responseTooLarge }
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch let error as QdrantProjectionError { throw error }
+            catch {
+                try Task.checkCancellation()
+                throw QdrantProjectionError.transportFailure
+            }
         }
-
-        let collectionName = "andromeda-memories-\(projectID.description)"
-        try await ensureCollectionExists(name: collectionName)
-
-        try await upsert(record: record, into: collectionName)
-
-        return MemoryWriteReceipt(
-            memoryID: record.memoryID,
-            sinkID: sinkID,
-            schemaVersion: schemaVersion,
-            checksum: record.checksum,
-            status: .committed,
-            verification: .pending
-        )
     }
 
-    private func ensureCollectionExists(name: String) async throws {
-        let request = try makeRequest(path: "/collections/\(name)", method: "PUT", body: [
-            "vectors": [
-                "size": embeddingProvider.dimension,
-                "distance": "Cosine",
-            ],
-        ])
-        let (_, response) = try await urlSession.data(for: request)
-        // 409 Conflict means the collection already exists, which is fine for
-        // idempotent writes.
-        try checkResponse(
-            response,
-            context: "create collection \(name)",
-            acceptableStatusCodes: 200..<300, [409]
-        )
+    /// Pure policy floor, independently invoked again by direct write.
+    public nonisolated func accepts(_ record: MemoryRecord) -> Bool {
+        MemoryPrivacyPolicy.isExportable(record)
     }
 
-    private func upsert(record: MemoryRecord, into collectionName: String) async throws {
+    /// Applies policy before embedding, transport, or collection creation. Stable memory
+    /// IDs make upsert replay idempotent at this endpoint, not globally exactly once.
+    public func write(record: MemoryRecord) async throws -> MemoryWriteReceipt {
+        try Task.checkCancellation()
+        guard accepts(record), let projectID = record.scope.projectID else {
+            return receipt(record, status: .skipped, verification: .unsupported)
+        }
+        guard record.content.utf8.count <= 256 * 1_024,
+              record.summary.utf8.count <= 16 * 1_024, record.tags.count <= 256,
+              record.tags.allSatisfy({ $0.utf8.count <= 1_024 }) else {
+            throw QdrantProjectionError.payloadTooLarge
+        }
+        let dimension = embeddingProvider.dimension
+        guard (1...16_384).contains(dimension) else { throw QdrantProjectionError.invalidVector }
         let vector = embeddingProvider.embedding(for: record.content)
-        let payload: [String: Any] = [
-            "memory_id": record.memoryID.description,
-            "kind": record.kind.rawValue,
-            "privacy": record.privacyLevel.rawValue,
-            "summary": record.summary,
-            "content": record.content,
-            "tags": record.tags,
-            "checksum": record.checksum,
-            "created_at": ISO8601DateFormatter().string(from: record.createdAt),
-        ]
-
-        let point: [String: Any] = [
-            "id": record.memoryID.description,
-            "vector": vector,
-            "payload": payload,
-        ]
-
-        let request = try makeRequest(
-            path: "/collections/\(collectionName)/points",
-            method: "PUT",
-            body: ["points": [point]]
+        guard vector.count == dimension, vector.allSatisfy(\.isFinite) else {
+            throw QdrantProjectionError.invalidVector
+        }
+        let collection = "andromeda-memories-\(projectID.description)"
+        let create = try makeRequest(
+            path: "/collections/\(collection)",
+            body: Collection(vectors: .init(size: dimension, distance: "Cosine"))
         )
-        let (_, response) = try await urlSession.data(for: request)
-        try checkResponse(response, context: "upsert point \(record.memoryID.description)")
+        try await send(create)
+        try Task.checkCancellation()
+        let payload = Upsert.Payload(
+            memory_id: record.memoryID.description, kind: record.kind, privacy: record.privacyLevel,
+            summary: record.summary, content: record.content, tags: record.tags,
+            checksum: record.checksum, created_at: ISO8601DateFormatter().string(from: record.createdAt)
+        )
+        let upsert = try makeRequest(
+            path: "/collections/\(collection)/points",
+            body: Upsert(points: [.init(id: record.memoryID.description, vector: vector, payload: payload)])
+        )
+        try await send(upsert)
+        return receipt(record, status: .committed, verification: .pending)
     }
 
-    private func makeRequest(path: String, method: String, body: [String: Any]) throws -> URLRequest {
-        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
-            throw QdrantProjectionError.invalidURL("Could not construct URL for \(path) relative to \(baseURL)")
+    /// Encodes the unchanged v1 wire fields using typed DTOs and bounds request bytes.
+    private func makeRequest<Body: Encodable>(path: String, body: Body) throws -> URLRequest {
+        guard ["https", "http"].contains(baseURL.scheme?.lowercased() ?? ""),
+              baseURL.user == nil, baseURL.password == nil,
+              let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
+            throw QdrantProjectionError.invalidURL
         }
         var request = URLRequest(url: url)
-        request.httpMethod = method
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        do { request.httpBody = try JSONEncoder().encode(body) }
+        catch { throw QdrantProjectionError.encodingFailed }
+        guard (request.httpBody?.count ?? 0) <= 1_024 * 1_024 else {
+            throw QdrantProjectionError.payloadTooLarge
+        }
         return request
     }
 
-    private func checkResponse(
-        _ response: URLResponse,
-        context: String,
-        acceptableStatusCodes: Range<Int> = 200..<300,
-        _ additionalStatusCodes: [Int] = []
-    ) throws {
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw QdrantProjectionError.networkFailure("Non-HTTP response for \(context)")
-        }
-        guard acceptableStatusCodes.contains(httpResponse.statusCode)
-            || additionalStatusCodes.contains(httpResponse.statusCode)
-        else {
-            throw QdrantProjectionError.qdrantFailure(context, statusCode: httpResponse.statusCode)
+    /// Owns and joins the cooperative HTTP task under a finite total deadline.
+    private func send(_ request: URLRequest) async throws {
+        let transport = self.transport
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try await transport(request) }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(30))
+                    throw QdrantProjectionError.transportFailure
+                }
+                defer { group.cancelAll() }
+                _ = try await group.next()
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch let error as QdrantProjectionError { throw error }
+        catch {
+            try Task.checkCancellation()
+            throw QdrantProjectionError.transportFailure
         }
     }
-}
 
-public enum QdrantProjectionError: Error, Sendable {
-    case invalidURL(String)
-    case networkFailure(String)
-    case qdrantFailure(String, statusCode: Int)
+    /// Creates stable receipts without copying transport diagnostics into them.
+    private func receipt(
+        _ record: MemoryRecord, status: MemoryWriteStatus, verification: VerificationStatus
+    ) -> MemoryWriteReceipt {
+        .init(memoryID: record.memoryID, sinkID: sinkID, schemaVersion: schemaVersion,
+              checksum: record.checksum, status: status, verification: verification)
+    }
 }

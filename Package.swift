@@ -333,6 +333,22 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "AndromedaHomeCoreTests",
+            dependencies: [
+                "AndromedaHomeCore",
+                .product(name: "MemoryKit", package: "MemoryKit"),
+            ],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "AndromedaHUDCoreTests",
+            dependencies: [
+                "AndromedaHUDCore",
+                .product(name: "MemoryKit", package: "MemoryKit"),
+            ],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
             name: "AndromedaHomeTests",
             dependencies: [
                 "AndromedaHomeCore",
@@ -425,6 +441,8 @@ let package = Package(
                 "AndromedaMemory",
                 "AndromedaProjections",
                 "AndromedaServer",
+                "AndromedaSecrets",
+                "AndromedaTools",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),

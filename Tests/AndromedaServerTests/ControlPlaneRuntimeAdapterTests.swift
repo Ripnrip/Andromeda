@@ -42,13 +42,17 @@ struct ControlPlaneRuntimeAdapterTests {
         let actions: ControlPlaneRuntimeActions
     }
 
-    private func makeRig() throws -> Rig {
+    private func makeRig(authorizesCurrentRecord: Bool = true) throws -> Rig {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let queue = DurableRetryQueue(
             fileURL: directory.appendingPathComponent("retry.jsonl")
         )
-        let projections = ProjectionRuntime(sinks: [ReliableSink()], queue: queue)
+        let current = Self.makeRecord()
+        let resolver: ProjectionRuntime.CurrentMemoryResolver?
+        if authorizesCurrentRecord { resolver = { id in id == current.memoryID ? current : nil } }
+        else { resolver = nil }
+        let projections = ProjectionRuntime(sinks: [ReliableSink()], queue: queue, currentRecord: resolver)
         let configuration = AndromedaRuntimeConfiguration()
         return try Rig(
             directory: directory,
@@ -89,6 +93,7 @@ struct ControlPlaneRuntimeAdapterTests {
         let outcome = await rig.actions.dispatch(.drainProjections)
         #expect(outcome.status == .ok)
         #expect(outcome.detail.contains("recovered 1"))
+        #expect(outcome.detail.contains("attempted 1"))
 
         // After: backlog is zero in state.
         let after = try await rig.state.snapshot()
@@ -103,6 +108,18 @@ struct ControlPlaneRuntimeAdapterTests {
         let outcome = await rig.actions.dispatch(.drainProjections)
         #expect(outcome.status == .ok)
         #expect(outcome.detail.contains("attempted 0"))
+    }
+
+    /// Missing current export authority is observable failure, not successful empty delivery.
+    @Test("blocked work remains pending with zero actual attempts")
+    func blockedDrainIsNotHealthy() async throws {
+        let rig = try makeRig(authorizesCurrentRecord: false)
+        let record = Self.makeRecord()
+        try await rig.queue.enqueue(.init(memoryRecord: record, receipt: Self.failureReceipt(for: record), enqueuedAt: Date()))
+        let outcome = await rig.actions.dispatch(.drainProjections)
+        #expect(outcome.status == .error)
+        #expect(outcome.detail == "attempted 0, recovered 0, blocked 1, retained 1")
+        #expect(try await rig.projections.pendingCount() == 1)
     }
 
     @Test("snapshot counts memories from the journal")

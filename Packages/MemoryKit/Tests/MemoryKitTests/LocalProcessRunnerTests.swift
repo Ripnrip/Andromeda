@@ -5,26 +5,36 @@ import Testing
 @Suite("LocalProcessRunner")
 struct LocalProcessRunnerTests {
 
+    /// Admitted native leaf only. Overflow must return after teardown, not hang on a full pipe.
+    /// Interpreters stay outside this runner; exact truncated success is not the contract.
     @Test("Large stdout does not deadlock (pipe drain before wait)")
-    func largeStdoutDoesNotDeadlock() async throws {
-        let runner = LocalProcessRunner(timeoutSeconds: 5)
-        // ~2 MiB — larger than typical pipe buffer; old wait-then-read hung forever.
-        let result = try await runner.run(
-            executable: "/usr/bin/python3",
-            arguments: ["-c", "import sys; sys.stdout.write('x' * 2_000_000)"],
-            workingDirectory: nil
+    func largeStdoutDoesNotDeadlock() async {
+        let runner = LocalProcessRunner(
+            timeoutSeconds: 5,
+            maximumOutputBytes: 2_000_000,
+            trustedExecutablePaths: ["/usr/bin/yes"]
         )
-        #expect(result.exitCode == 0)
-        #expect(result.stdout.count == 2_000_000)
+        await #expect(throws: LocalProcessRunnerError.outputLimitExceeded) {
+            try await runner.run(
+                executable: "/usr/bin/yes",
+                arguments: [],
+                workingDirectory: nil
+            )
+        }
     }
 
+    /// `/bin/sleep` is an admitted native leaf for this test. An unadmitted path must not
+    /// satisfy the assertion by failing closed before a child exists.
     @Test("Timeout terminates hung child")
     func timeoutTerminatesHungProcess() async {
-        let runner = LocalProcessRunner(timeoutSeconds: 0.25)
-        await #expect(throws: LocalProcessRunnerError.self) {
+        let runner = LocalProcessRunner(
+            timeoutSeconds: 0.25,
+            trustedExecutablePaths: ["/bin/sleep"]
+        )
+        await #expect(throws: LocalProcessRunnerError.timedOut(seconds: 0.25)) {
             try await runner.run(
                 executable: "/bin/sleep",
-                arguments: ["10"],
+                arguments: ["30"],
                 workingDirectory: nil
             )
         }
