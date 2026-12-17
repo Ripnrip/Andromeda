@@ -118,7 +118,7 @@ public final class MCPHub: @unchecked Sendable {
     }
 
     public var hostedServerIDs: [String] {
-        hosted.keys.sorted()
+        stateLock.withLock { hosted.keys.sorted() }
     }
 
     // MARK: Lifecycle
@@ -140,9 +140,13 @@ public final class MCPHub: @unchecked Sendable {
                     telemetry: telemetry,
                     secretsBroker: secretsBroker
                 )
-                hosted[server.id] = hostedServer
+                guard registerHostedServer(hostedServer, id: server.id) else {
+                    throw MCPHubError.upstreamSpawnFailed(server.id)
+                }
 
-                guard await hostedServer.supervisor.ensureRunningAsync() != nil else {
+                guard await hostedServer.supervisor.ensureRunningAsync() != nil,
+                      !isStopped()
+                else {
                     throw MCPHubError.upstreamSpawnFailed(server.id)
                 }
 
@@ -151,9 +155,11 @@ public final class MCPHub: @unchecked Sendable {
                 defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) }
 
                 let fd = try Self.bindAndListen(path: path)
-                listeners.append(fd)
                 let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                fileHandles.append(handle)
+                guard registerListener(fd: fd, handle: handle) else {
+                    try? handle.close()
+                    throw MCPHubError.upstreamSpawnFailed(server.id)
+                }
                 beginAccepting(on: handle, server: hostedServer)
             }
         } catch {
@@ -167,19 +173,21 @@ public final class MCPHub: @unchecked Sendable {
         ))
     }
 
-    /// Stop accepting; upstreams keep running (the hub did not decide to
-    /// kill them — they belong to the roster).
+    /// Stop accepting; upstreams already running stay alive (the hub did not
+    /// decide to kill them — they belong to the roster), while any pending
+    /// respawn launch awaiting credentials is cancelled before spawning.
     public func stop() {
-        let tasksToCancel = markStoppedAndDrainRespawnTasks()
+        let (tasksToCancel, serversToCancel, handlesToClose) = markStoppedAndDrainState()
         for task in tasksToCancel {
             task.cancel()
         }
-        for handle in fileHandles {
+        for hostedServer in serversToCancel {
+            hostedServer.supervisor.cancelPendingLaunch(preventFutureLaunches: true)
+        }
+        for handle in handlesToClose {
             handle.readabilityHandler = nil
             try? handle.close()
         }
-        fileHandles.removeAll()
-        listeners.removeAll()
     }
 
     private func setStopped(_ value: Bool) {
@@ -190,6 +198,21 @@ public final class MCPHub: @unchecked Sendable {
     private func isStopped() -> Bool {
         stateLock.lock(); defer { stateLock.unlock() }
         return stopped
+    }
+
+    private func registerHostedServer(_ server: HostedServer, id: String) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !stopped else { return false }
+        hosted[id] = server
+        return true
+    }
+
+    private func registerListener(fd: Int32, handle: FileHandle) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !stopped else { return false }
+        listeners.append(fd)
+        fileHandles.append(handle)
+        return true
     }
 
     private func registerRespawnTask(_ id: UUID, task: Task<Void, Never>) {
@@ -206,12 +229,16 @@ public final class MCPHub: @unchecked Sendable {
         respawnTasks.removeValue(forKey: id)
     }
 
-    private func markStoppedAndDrainRespawnTasks() -> [Task<Void, Never>] {
+    private func markStoppedAndDrainState() -> ([Task<Void, Never>], [HostedServer], [FileHandle]) {
         stateLock.lock(); defer { stateLock.unlock() }
         stopped = true
         let tasks = Array(respawnTasks.values)
         respawnTasks.removeAll()
-        return tasks
+        let servers = Array(hosted.values)
+        let handles = fileHandles
+        fileHandles.removeAll()
+        listeners.removeAll()
+        return (tasks, servers, handles)
     }
 
     public enum MCPHubError: Error, Equatable {
