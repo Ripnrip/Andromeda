@@ -1147,7 +1147,7 @@ struct BinaryInstallerTests {
             ownName: "andromeda",
             sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
             fileExists: { $0 == "/tmp/build/libswiftCompatibilitySpan.dylib" },
-            systemLibraryAvailable: { _ in true }
+            systemLibraryAvailable: { $0 == "/usr/lib/swift/libswiftCompatibilitySpan.dylib" }
         )
         #expect(localCompanionPresent.isEmpty)
         #expect(BinaryInstaller.isSystemSwiftRuntimeRpath("/usr/lib/swift"))
