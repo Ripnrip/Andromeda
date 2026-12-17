@@ -1,0 +1,30 @@
+flowchart TD
+    Start[Finite invocation] --> Mode{Mode}
+    Mode -->|help or default| Plan[No effects; plan notReady]
+    Mode -->|self-test| Pure[Pure checks only; never installed acceptance]
+    Mode -->|effectful| Auth{Explicit opt-in and bounded valid inputs?}
+    Auth -->|no| Block[blocked before file or process access]
+    Auth -->|yes| Kind{Operation}
+    Kind -->|inspect-cli| Census[CLI byte continuity and two discarded inventory reads]
+    Census --> Inventory[notReady; census is not app identity]
+    Kind -->|exercise or verify-existing| Pin{Independent trusted build and store expectation?}
+    Pin -->|no| Block
+    Pin -->|yes| Client[One bounded native CLI capability request]
+    Client --> Bound{Exit, output bound and CLI bytes valid?}
+    Bound -->|no| Fail[fail; finite owned-child teardown]
+    Bound -->|yes| Host{Authenticated actual visible app session composed?}
+    Host -->|no; current connector| NotReady[notReady; no store or app launch]
+    Host -->|yes; activation prerequisites| Authority[Injected app-owned on-disk authority; no second store]
+    Authority --> Identity{Actual running build, stable store and session match?}
+    Identity -->|no| Refuse[typed refusal; no invented identity]
+    Identity -->|yes| Operation{Requested operation}
+    Operation -->|exercise| Write[One synthetic private capture; durable original ID, key, pin and launch]
+    Write --> Read[Read original ID; optional one explicit same-key replay]
+    Read --> Receipt[Checked immutable original receipt]
+    Receipt -. separately authorized outside harness .-> Restart[Human-managed app restart; no automatic action]
+    Restart -. separate invocation with original receipt .-> Existing
+    Operation -->|verify-existing| Existing[Identity plus original-ID read only; distinct actual launch]
+    Existing --> Match{Same durable original receipt and identity?}
+    Match -->|miss or mismatch| Miss[fail; never store, replay, rebuild or repair]
+    Match -->|yes| Checked[Checked existing-read observation; independent evidence still required]
+    Authority -. visible status, finite telemetry and stop control .-> Stop[Stop admission; shutdown; cancel and join owned requests]

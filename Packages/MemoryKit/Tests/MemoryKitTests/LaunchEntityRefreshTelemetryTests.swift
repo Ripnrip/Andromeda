@@ -30,7 +30,7 @@ struct LaunchEntityRefreshTelemetryTests {
         let pulse = registry.refresh()
 
         #expect(sink.events.count == 1)
-        #expect(pulse.total == 16) // 9 multibrain + 6 HAB-42 + Mini
+        #expect(pulse.total == 17) // prior catalog plus the OAuth keepalive service
         #expect(pulse.running == 2)
         #expect(pulse.stopped >= 1)
         #expect(pulse.isolatedMiniFlagged == true)

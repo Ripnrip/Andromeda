@@ -102,6 +102,7 @@ public actor IngressTelemetryWriter: LettaMemoryWriting {
         case .verificationFailed: return "verification_failed"
         case .titleUnsafeForFrontmatter: return "title_unsafe"
         case .agentIDInvalid: return "agent_id_invalid"
+        case .executionCapabilityUnavailable: return "execution_capability_unavailable"
         }
     }
 }

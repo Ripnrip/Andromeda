@@ -41,17 +41,35 @@ public struct ForgetReceipt: Sendable, Equatable {
     }
 }
 
+/// Nonthrowing curtain recall still distinguishes invalid/skipped work from a completed search.
+public enum CurtainRecallOutcome: Sendable, Equatable {
+    case completed
+    case invalidLimit
+    case skipped(CurtainRecallSkipReason)
+}
+
+/// Finite skip categories contain no query, authority or adapter diagnostics.
+public enum CurtainRecallSkipReason: Sendable, Equatable {
+    case zeroLimit
+    case emptyQuery
+    case cancelled
+}
+
 public struct RecallResponse: Sendable, Equatable {
     public let intent: RecallQueryIntent
     public let plan: RecallPlan
     public let hits: [FusedRecallHit]
     public let warnings: [String]
+    public let outcome: CurtainRecallOutcome
 
-    public init(intent: RecallQueryIntent, plan: RecallPlan, hits: [FusedRecallHit], warnings: [String]) {
+    /// Add in-memory outcome evidence without changing the durable outbox schema.
+    public init(intent: RecallQueryIntent, plan: RecallPlan, hits: [FusedRecallHit], warnings: [String],
+                outcome: CurtainRecallOutcome = .completed) {
         self.intent = intent
         self.plan = plan
         self.hits = hits
         self.warnings = warnings
+        self.outcome = outcome
     }
 }
 
@@ -121,6 +139,8 @@ public protocol CurtainRecallAdapter: Sendable {
 
 /// Main Andromida curtain actor.
 public actor MemoryComplexityCurtain {
+    /// Hard per-route and fused result ceiling, validated before touching any adapter.
+    public static let maximumRecallLimit = 200
     private let outbox: JSONOutboxAuthority
     private let projection: any OutboxLiveProjection
     private let planner: RecallPlanner
@@ -250,6 +270,17 @@ public actor MemoryComplexityCurtain {
         intentHint: RecallQueryIntent = .auto,
         limit: Int = 10
     ) async -> RecallResponse {
+        // Invalid input and deliberate zero-work requests never reach prefix(_:) or
+        // optional sources. Reject excessive limits rather than silently widening budgets.
+        guard (0...Self.maximumRecallLimit).contains(limit) else {
+            return skippedRecall(.invalidLimit, warning: "Recall limit is outside the supported range.")
+        }
+        guard limit > 0 else {
+            return skippedRecall(.skipped(.zeroLimit), warning: "Recall skipped for zero result budget.")
+        }
+        guard !Task.isCancelled else {
+            return skippedRecall(.skipped(.cancelled), warning: "Recall cancelled.")
+        }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var warnings: [String] = []
         guard !trimmed.isEmpty else {
@@ -257,7 +288,8 @@ public actor MemoryComplexityCurtain {
                 intent: .exact,
                 plan: RecallPlan(intent: .exact, steps: []),
                 hits: [],
-                warnings: ["Empty recall query."]
+                warnings: ["Empty recall query."],
+                outcome: .skipped(.emptyQuery)
             )
         }
 
@@ -267,7 +299,13 @@ public actor MemoryComplexityCurtain {
 
         var lists: [[RawRecallHit]] = []
         for step in plan.steps {
+            guard !Task.isCancelled else {
+                return skippedRecall(.skipped(.cancelled), warning: "Recall cancelled.")
+            }
             let hits = await search(route: step.route, query: trimmed, limit: limit)
+            guard !Task.isCancelled else {
+                return skippedRecall(.skipped(.cancelled), warning: "Recall cancelled.")
+            }
             if hits.isEmpty {
                 warnings.append("Route \(step.route.rawValue) returned no hits (\(step.reason)).")
             }
@@ -379,6 +417,13 @@ public actor MemoryComplexityCurtain {
 
     // MARK: - Private search
 
+    /// Return a finite boundary outcome without classifying a query or reading authority state.
+    private func skippedRecall(_ outcome: CurtainRecallOutcome, warning: String) -> RecallResponse {
+        RecallResponse(intent: .exact, plan: RecallPlan(intent: .exact, steps: []),
+                       hits: [], warnings: [warning], outcome: outcome)
+    }
+
+    /// Accept no more than the already-validated per-route budget, even from an overproducing adapter.
     private func search(route: RecallBackendRoute, query: String, limit: Int) async -> [RawRecallHit] {
         switch route {
         case .durableOutbox:
@@ -404,14 +449,14 @@ public actor MemoryComplexityCurtain {
 
         case .hotWorking:
             if let hotWorking {
-                return await hotWorking.search(query: query, limit: limit)
+                return Array((await hotWorking.search(query: query, limit: limit)).prefix(limit))
             }
             // Degrade: reuse durable outbox as working set when no hot adapter is wired.
             return await search(route: .durableOutbox, query: query, limit: limit)
 
         case .longDocumentIndex, .codeGraph, .synthesis:
             if let adapter = adapters.first(where: { $0.route == route }) {
-                return await adapter.search(query: query, limit: limit)
+                return Array((await adapter.search(query: query, limit: limit)).prefix(limit))
             }
             // Fail-open stub: no adapter → empty list (planner still records the route).
             return []

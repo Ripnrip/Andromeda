@@ -116,6 +116,17 @@ public struct AndromedaHomeView: View {
             Text("Capability IDs only — provider selection stays behind the curtain.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+            Text(model.installedMemory.statusLabel)
+                .font(.caption2)
+                .accessibilityIdentifier("andromedaHome.memoryCheck.status")
+            Text(model.installedMemory.lastOutcomeLabel)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Button("Stop memory check") {
+                Task { await model.installedMemory.shutdown() }
+            }
+            .disabled(model.installedMemory.state == .notReady || model.installedMemory.state == .stopped)
+            .accessibilityLabel("Stop and join the app-owned memory check")
         }
         .padding(14)
         .frame(width: 340, alignment: .leading)

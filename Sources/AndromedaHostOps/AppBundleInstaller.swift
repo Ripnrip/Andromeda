@@ -45,6 +45,9 @@ import Foundation
 /// Out of scope: LaunchAgent plist rewrite/bootstrap, `open -a`, writing
 /// `~/Applications` (callers choose the destination).
 public actor AppBundleInstaller {
+    /// Info.plist key sealing the immutable source revision into the signed `.app` bundle.
+    public static let buildRevisionInfoKey = "AndromedaBuildRevision"
+
     /// Identity written into `Contents/Info.plist`.
     public struct Spec: Sendable {
         public var productName: String
@@ -52,6 +55,7 @@ public actor AppBundleInstaller {
         public var displayName: String
         public var shortVersion: String
         public var buildVersion: String
+        public var buildRevision: String?
         public var lsuiElement: Bool
         public var minimumSystemVersion: String
 
@@ -61,6 +65,7 @@ public actor AppBundleInstaller {
             displayName: String,
             shortVersion: String = "0.3",
             buildVersion: String,
+            buildRevision: String? = nil,
             lsuiElement: Bool = false,
             minimumSystemVersion: String = "14.0"
         ) {
@@ -69,6 +74,7 @@ public actor AppBundleInstaller {
             self.displayName = displayName
             self.shortVersion = shortVersion
             self.buildVersion = buildVersion
+            self.buildRevision = buildRevision
             self.lsuiElement = lsuiElement
             self.minimumSystemVersion = minimumSystemVersion
         }
@@ -103,6 +109,7 @@ public actor AppBundleInstaller {
         case sourceMissing(String)
         case sourceNotExecutable(String)
         case productNameUnsafe(String)
+        case invalidBuildRevision(String)
         case destinationNotBundle(String)
         case destinationIsFile(String)
         case stagingFailed(String)
@@ -125,6 +132,8 @@ public actor AppBundleInstaller {
             case let .productNameUnsafe(name):
                 "Product name must be a single safe filename (no /, no . or .. "
                     + "component, no NUL, not empty), not a path: \(name)"
+            case let .invalidBuildRevision(revision):
+                "Build revision must be 40 or 64 lowercase hexadecimal characters: \(revision)"
             case let .destinationNotBundle(path):
                 "Destination must be an .app bundle path: \(path)"
             case let .destinationIsFile(path):
@@ -181,10 +190,20 @@ public actor AppBundleInstaller {
             && name != ".."
     }
 
+    /// Validates an immutable lowercase hexadecimal build revision (40- or 64-char SHA).
+    public static func isValidBuildRevision(_ revision: String) -> Bool {
+        let count = revision.utf8.count
+        return (count == 40 || count == 64)
+            && revision.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     /// Assemble, sign, verify, and atomically publish a `.app` bundle.
     public func install(source: URL, destination: URL, spec: Spec) async throws -> Report {
         guard Self.isSafeProductName(spec.productName) else {
             throw InstallError.productNameUnsafe(spec.productName)
+        }
+        if let buildRevision = spec.buildRevision, !Self.isValidBuildRevision(buildRevision) {
+            throw InstallError.invalidBuildRevision(buildRevision)
         }
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
@@ -395,7 +414,7 @@ public actor AppBundleInstaller {
             throw InstallError.chmodFailed(error.localizedDescription)
         }
 
-        let info: [String: Any] = [
+        var info: [String: Any] = [
             "CFBundleDisplayName": spec.displayName,
             "CFBundleExecutable": spec.productName,
             "CFBundleIdentifier": spec.bundleIdentifier,
@@ -408,6 +427,9 @@ public actor AppBundleInstaller {
             "NSHighResolutionCapable": true,
             "NSPrincipalClass": "NSApplication",
         ]
+        if let buildRevision = spec.buildRevision {
+            info[Self.buildRevisionInfoKey] = buildRevision
+        }
         do {
             let data = try PropertyListSerialization.data(
                 fromPropertyList: info,
