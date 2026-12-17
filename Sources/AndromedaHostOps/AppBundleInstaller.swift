@@ -255,6 +255,9 @@ public actor AppBundleInstaller {
         // PR #88: images with @rpath loads must declare adjacent rpaths only.
         // Normalize Xcode 27.2 `/usr/lib/swift` system Swift `@rpath` loads on
         // the staged inner binary to direct `/usr/lib/swift/<name>` loads first.
+        let sourceAdjacentNames = Set(
+            (try? fileManager.contentsOfDirectory(atPath: sourceDirectory.path)) ?? []
+        )
         let libraries: [BinaryInstaller.LinkedLibrary]
         do {
             let initial: [BinaryInstaller.LinkedLibrary]
@@ -263,8 +266,8 @@ public actor AppBundleInstaller {
                     at: innerBinary,
                     sourceDirectory: sourceDirectory,
                     shell: shell,
-                    fileExists: { [fileManager] path in
-                        fileManager.fileExists(atPath: path)
+                    fileExists: { path in
+                        sourceAdjacentNames.contains(URL(fileURLWithPath: path).lastPathComponent)
                     }
                 )
             } catch let error as BinaryInstaller.InstallError {
