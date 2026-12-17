@@ -1,7 +1,7 @@
-import { MEMORY_LAYERS } from "@/lib/memory"
+import { INTEGRITY_NOTE, MEMORY_LAYERS, MEMORY_RECORD_KINDS } from "@/lib/memory"
 import { SectionHeading } from "./pillars-section"
 import { StatusDot } from "./status-dot"
-import { Sparkles } from "lucide-react"
+import { ShieldCheck, Sparkles } from "lucide-react"
 
 export function MemoryLayers() {
   return (
@@ -10,10 +10,24 @@ export function MemoryLayers() {
         <SectionHeading
           eyebrow="Active build track · pillar 01"
           title="A closer look at Memory"
-          desc="Anima is the first pillar under active construction, not the boundary of Andromeda. Its design treats memory as eight distinct jobs rather than a chat log with RAG — including Integrity, Awareness, and Dreaming."
+          desc="Anima is the first pillar under active construction, not the boundary of Andromeda. Shipped record kinds live in AndromedaMemory today; higher-level synthesis and awareness layers stay honestly marked as partial or specified."
         />
 
-        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-8 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card/40 px-5 py-4">
+          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+            Shipped MemoryKind enum:
+          </span>
+          {MEMORY_RECORD_KINDS.map((kind) => (
+            <code
+              key={kind}
+              className="rounded-md bg-secondary px-2 py-1 font-mono text-xs text-secondary-foreground"
+            >
+              {kind}
+            </code>
+          ))}
+        </div>
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {MEMORY_LAYERS.map((l) => (
             <article
               key={l.n}
@@ -34,11 +48,15 @@ export function MemoryLayers() {
           ))}
         </div>
 
-        <p className="mt-6 flex items-center gap-2 font-mono text-xs text-muted-foreground">
-          <Sparkles className="h-3.5 w-3.5 text-primary" />
-          Differentiators: it can prove a memory is trustworthy, knows when <em>not</em> to interrupt, and Dreaming
-          consolidates overnight so the morning is smarter.
-        </p>
+        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-border bg-card/50 p-5">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <div className="text-sm leading-relaxed text-muted-foreground">
+            <span className="font-mono text-xs uppercase tracking-wider text-foreground">
+              {INTEGRITY_NOTE.heading}
+            </span>
+            <p className="mt-1">{INTEGRITY_NOTE.body}</p>
+          </div>
+        </div>
       </div>
     </section>
   )
