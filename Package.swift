@@ -111,6 +111,9 @@ let package = Package(
         ),
         .target(
             name: "AndromedaMCPHub",
+            dependencies: [
+                "AndromedaSecrets",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]
@@ -215,6 +218,7 @@ let package = Package(
             name: "AndromedaCLI",
             dependencies: [
                 "AndromedaMCPHub",
+                "AndromedaSecrets",
                 "AndromedaBrand",
                 "AndromedaHostOps",
                 "AndromedaCore",
@@ -299,7 +303,10 @@ let package = Package(
         ),
         .testTarget(
             name: "AndromedaMCPHubTests",
-            dependencies: ["AndromedaMCPHub"],
+            dependencies: [
+                "AndromedaMCPHub",
+                "AndromedaSecrets",
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

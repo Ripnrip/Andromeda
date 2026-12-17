@@ -1,3 +1,4 @@
+import AndromedaSecrets
 import Foundation
 
 // MARK: - One hosted server's runtime
@@ -12,10 +13,15 @@ final class HostedServer: @unchecked Sendable {
     private var connections: [String: FileHandle] = [:]
     private var counter: UInt64 = 0
 
-    init(config: HubServerConfig, host: UpstreamProcessHosting, telemetry: HubTelemetry) {
+    init(
+        config: HubServerConfig,
+        host: UpstreamProcessHosting,
+        telemetry: HubTelemetry,
+        secretsBroker: SecretsBroker = SecretsBroker()
+    ) {
         self.config = config
         supervisor = UpstreamSupervisor(
-            config: config, host: host, telemetry: telemetry
+            config: config, host: host, telemetry: telemetry, secretsBroker: secretsBroker
         )
     }
 
@@ -80,10 +86,17 @@ final class HostedServer: @unchecked Sendable {
 
 /// The hub daemon core. Owns one `HostedServer` per config entry, listens
 /// on one unix socket per server, relays per the mux design.
+///
+/// `@unchecked Sendable`: `stateLock` guards `stopped` and `respawnTasks`;
+/// `hosted`, `fileHandles`, and `listeners` are mutated only during `start`/`stop`.
 public final class MCPHub: @unchecked Sendable {
     private let configuration: MCPHubConfiguration
     private let telemetry: HubTelemetry
     private let processHost: UpstreamProcessHosting
+    private let secretsBroker: SecretsBroker
+    private let stateLock = NSLock()
+    private var stopped = false
+    private var respawnTasks: [UUID: Task<Void, Never>] = [:]
     private var hosted: [String: HostedServer] = [:]
     private var fileHandles: [FileHandle] = []
     private var listeners: [Int32] = []
@@ -91,10 +104,12 @@ public final class MCPHub: @unchecked Sendable {
     public init(
         configuration: MCPHubConfiguration,
         processHost: UpstreamProcessHosting = ProcessUpstreamHost(),
-        telemetry: HubTelemetry? = nil
+        telemetry: HubTelemetry? = nil,
+        secretsBroker: SecretsBroker = SecretsBroker()
     ) {
         self.configuration = configuration
         self.processHost = processHost
+        self.secretsBroker = secretsBroker
         // Cursor style review: honor the injected telemetry (DI law) —
         // only the default path derives its JSONL location from config.
         self.telemetry = telemetry ?? HubTelemetry(
@@ -108,32 +123,42 @@ public final class MCPHub: @unchecked Sendable {
 
     // MARK: Lifecycle
 
-    /// Create the socket directory, spawn upstreams, bind one listening
-    /// socket per server. Throws on unusable configuration.
-    public func start() throws {
+    /// Create the socket directory, spawn upstreams (resolving any declared
+    /// `SecretsBroker` one-shot leases at spawn time), and bind one listening
+    /// socket per server. Throws on unusable configuration or denied spawn.
+    public func start() async throws {
         _ = try configuration.validated()
+        setStopped(false)
         let dir = (configuration.socketDirectory as NSString).expandingTildeInPath
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
-        for server in configuration.servers {
-            let hostedServer = HostedServer(
-                config: server, host: processHost, telemetry: telemetry
-            )
-            hosted[server.id] = hostedServer
+        do {
+            for server in configuration.servers {
+                let hostedServer = HostedServer(
+                    config: server,
+                    host: processHost,
+                    telemetry: telemetry,
+                    secretsBroker: secretsBroker
+                )
+                hosted[server.id] = hostedServer
 
-            guard hostedServer.supervisor.ensureRunning() != nil else {
-                throw MCPHubError.upstreamSpawnFailed(server.id)
+                guard await hostedServer.supervisor.ensureRunningAsync() != nil else {
+                    throw MCPHubError.upstreamSpawnFailed(server.id)
+                }
+
+                let path = configuration.socketPath(for: server.id)
+                try? FileManager.default.removeItem(atPath: path) // stale socket
+                defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) }
+
+                let fd = try Self.bindAndListen(path: path)
+                listeners.append(fd)
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                fileHandles.append(handle)
+                beginAccepting(on: handle, server: hostedServer)
             }
-
-            let path = configuration.socketPath(for: server.id)
-            try? FileManager.default.removeItem(atPath: path) // stale socket
-            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) }
-
-            let fd = try Self.bindAndListen(path: path)
-            listeners.append(fd)
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            fileHandles.append(handle)
-            beginAccepting(on: handle, server: hostedServer)
+        } catch {
+            stop()
+            throw error
         }
 
         telemetry.event(.hubStarted(
@@ -145,11 +170,48 @@ public final class MCPHub: @unchecked Sendable {
     /// Stop accepting; upstreams keep running (the hub did not decide to
     /// kill them — they belong to the roster).
     public func stop() {
+        let tasksToCancel = markStoppedAndDrainRespawnTasks()
+        for task in tasksToCancel {
+            task.cancel()
+        }
         for handle in fileHandles {
+            handle.readabilityHandler = nil
             try? handle.close()
         }
         fileHandles.removeAll()
         listeners.removeAll()
+    }
+
+    private func setStopped(_ value: Bool) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        stopped = value
+    }
+
+    private func isStopped() -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return stopped
+    }
+
+    private func registerRespawnTask(_ id: UUID, task: Task<Void, Never>) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        if stopped {
+            task.cancel()
+        } else {
+            respawnTasks[id] = task
+        }
+    }
+
+    private func clearRespawnTask(_ id: UUID) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        respawnTasks.removeValue(forKey: id)
+    }
+
+    private func markStoppedAndDrainRespawnTasks() -> [Task<Void, Never>] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        stopped = true
+        let tasks = Array(respawnTasks.values)
+        respawnTasks.removeAll()
+        return tasks
     }
 
     public enum MCPHubError: Error, Equatable {
@@ -177,21 +239,50 @@ public final class MCPHub: @unchecked Sendable {
         server.addConnection(client, key: key)
         telemetry.event(.shimConnected(serverID: server.config.id, connection: key.value))
 
-        guard let pipes = server.supervisor.ensureRunning() else {
-            // Hub without upstream: reply a JSON-RPC error so the agent
-            // host surfaces the gap instead of hanging. Typed frame — the
-            // wire bytes are byte-equal to the hand-written literal this
-            // replaced (test-asserted).
-            server.deliver(
-                HubJSONRPCError.upstreamUnavailable.encoded(), to: key.value
-            )
-            telemetry.event(.upstreamUnavailableReply(
-                serverID: server.config.id, connection: key.value
-            ))
-            server.removeConnection(key)
-            try? client.close()
+        // Fast path: upstream is already live — attach synchronously without a Task hop.
+        if let pipes = server.supervisor.livePipes() {
+            attachClient(client, key: key, pipes: pipes, server: server)
             return
         }
+
+        // Respawn path: mint fresh one-shot leases asynchronously before launching.
+        let taskID = UUID()
+        let task = Task { [weak self] in
+            guard let self else {
+                server.removeConnection(key)
+                try? client.close()
+                return
+            }
+            defer { self.clearRespawnTask(taskID) }
+            guard !self.isStopped(),
+                  let pipes = await server.supervisor.ensureRunningAsync(),
+                  !self.isStopped()
+            else {
+                // Hub without upstream: reply a JSON-RPC error so the agent
+                // host surfaces the gap instead of hanging. Typed frame — the
+                // wire bytes are byte-equal to the hand-written literal this
+                // replaced (test-asserted).
+                server.deliver(
+                    HubJSONRPCError.upstreamUnavailable.encoded(), to: key.value
+                )
+                self.telemetry.event(.upstreamUnavailableReply(
+                    serverID: server.config.id, connection: key.value
+                ))
+                server.removeConnection(key)
+                try? client.close()
+                return
+            }
+            self.attachClient(client, key: key, pipes: pipes, server: server)
+        }
+        registerRespawnTask(taskID, task: task)
+    }
+
+    private func attachClient(
+        _ client: FileHandle,
+        key: RelayConnectionKey,
+        pipes: UpstreamPipes,
+        server: HostedServer
+    ) {
 
         // Codex round 3: `upstreamStdin` was captured once from the pipes
         // alive at CONNECT time — after a respawn, pre-existing sessions

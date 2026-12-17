@@ -1,8 +1,21 @@
+import AndromedaSecrets
 import Foundation
 
 #if canImport(OSLog)
     import os
 #endif
+
+/// Typed, privacy-safe failure reasons when spawn-time secret lease injection is denied.
+/// Never carries secret bytes, Keychain service/account names, or raw backend errors.
+public enum HubSecretLeaseFailureReason: String, Sendable, CaseIterable, Equatable {
+    case leaseDenied = "lease_denied"
+    case leaseExpired = "lease_expired"
+    case leaseUnknown = "lease_unknown"
+    case capabilityUnknown = "capability_unknown"
+    case secretUnavailable = "secret_unavailable"
+    case invalidSecretValue = "invalid_secret_value"
+    case asyncSpawnRequired = "async_spawn_required"
+}
 
 // MARK: - Events
 
@@ -45,6 +58,11 @@ public enum HubEvent: Sendable {
     /// Upstream stderr diagnostics were drained (keeps the child un-blocked).
     /// `tail` is the last line, credential-shaped text already scrubbed.
     case stderrDrained(serverID: String, bytes: Int, tail: String)
+    /// One-shot `SecretsBroker` lease was resolved and injected into a spawning
+    /// upstream's environment (curtain capability + env key only — never secret bytes).
+    case secretLeaseInjected(serverID: String, capability: SecretCapabilityID, environmentKey: String)
+    /// Spawn-time `SecretsBroker` lease injection failed closed before launching the upstream.
+    case secretLeaseDenied(serverID: String, capability: SecretCapabilityID, reason: HubSecretLeaseFailureReason)
 
     /// Emoji glyph per decision point (canon logging law).
     var glyph: String {
@@ -68,6 +86,8 @@ public enum HubEvent: Sendable {
         case .idNamespaced: "🏷️"
         case .cancelledRequestIDRewritten: "✂️"
         case .stderrDrained: "🧹"
+        case .secretLeaseInjected: "🔐"
+        case .secretLeaseDenied: "🔒"
         }
     }
 
@@ -92,6 +112,8 @@ public enum HubEvent: Sendable {
         case .idNamespaced: "frame.id_namespaced"
         case .cancelledRequestIDRewritten: "frame.cancelled_request_id_rewritten"
         case .stderrDrained: "upstream.stderr_drained"
+        case .secretLeaseInjected: "upstream.secret_lease_injected"
+        case .secretLeaseDenied: "upstream.secret_lease_denied"
         }
     }
 
@@ -139,6 +161,10 @@ public enum HubEvent: Sendable {
             ["server": serverID, "connection": connection]
         case let .stderrDrained(serverID, bytes, tail):
             ["server": serverID, "bytes": String(bytes), "tail": tail]
+        case let .secretLeaseInjected(serverID, capability, environmentKey):
+            ["server": serverID, "capability": capability.rawValue, "env_key": environmentKey]
+        case let .secretLeaseDenied(serverID, capability, reason):
+            ["server": serverID, "capability": capability.rawValue, "reason": reason.rawValue]
         }
     }
 
