@@ -1109,6 +1109,37 @@ struct BinaryInstallerTests {
         )
         #expect(withoutRpath.isEmpty)
 
+        // Competing unsupported rpath (e.g. `@executable_path/../lib` alongside
+        // `/usr/lib/swift`) must fail closed rather than silently redirecting to
+        // `/usr/lib/swift`.
+        let competingUnsupportedRpath = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: [
+                BinaryInstaller.RpathEntry(path: "@executable_path/../lib"),
+                BinaryInstaller.RpathEntry(path: "/usr/lib/swift"),
+            ],
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { _ in false },
+            systemLibraryAvailable: { _ in true }
+        )
+        #expect(competingUnsupportedRpath.isEmpty)
+
+        // Adjacent `@loader_path` alongside `/usr/lib/swift` is allowed when no
+        // local file of the same name shadows `/usr/lib/swift`.
+        let adjacentPlusSwiftRpath = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: [
+                BinaryInstaller.RpathEntry(path: "@loader_path"),
+                BinaryInstaller.RpathEntry(path: "/usr/lib/swift"),
+            ],
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { _ in false },
+            systemLibraryAvailable: { $0 == "/usr/lib/swift/libswiftCompatibilitySpan.dylib" }
+        )
+        #expect(adjacentPlusSwiftRpath.map(\.installName) == ["@rpath/libswiftCompatibilitySpan.dylib"])
+
         // Never hijack a build-shipped file with the same name beside sourceDirectory.
         let localCompanionPresent = BinaryInstaller.systemSwiftRuntimeLoads(
             in: libs,

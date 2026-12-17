@@ -309,6 +309,9 @@ public actor BinaryInstaller {
         //    names join the same fail-closed + stage set (HAB-674). Every image
         //    with an @rpath load must declare only adjacent rpaths (PR #88).
         let sourceDirectory = source.deletingLastPathComponent()
+        let sourceAdjacentNames = Set(
+            (try? fileManager.contentsOfDirectory(atPath: sourceDirectory.path)) ?? []
+        )
         let libraries: [LinkedLibrary]
         let initialExecutableLibraries: [LinkedLibrary]
         do {
@@ -316,8 +319,8 @@ public actor BinaryInstaller {
                 at: stagingURL,
                 sourceDirectory: sourceDirectory,
                 shell: shell,
-                fileExists: { [fileManager] path in
-                    fileManager.fileExists(atPath: path)
+                fileExists: { path in
+                    sourceAdjacentNames.contains(URL(fileURLWithPath: path).lastPathComponent)
                 },
                 systemLibraryAvailable: systemLibraryAvailable
             )
@@ -733,9 +736,11 @@ public actor BinaryInstaller {
     /// `LC_RPATH /usr/lib/swift` on release SwiftPM executables. Fails closed
     /// unless every invariant holds:
     /// 1. the Mach-O image declares `LC_RPATH /usr/lib/swift`,
-    /// 2. the load is a flat `@rpath/libswift*.dylib` (not the image's own ID),
-    /// 3. no build-shipped file with that name exists beside `sourceDirectory`,
-    /// 4. `/usr/lib/swift/<name>` is verified present on disk or in the dyld shared cache.
+    /// 2. every declared `LC_RPATH` is either adjacent or `/usr/lib/swift` (no
+    ///    competing unsupported search directory like `@executable_path/../lib`),
+    /// 3. the load is a flat `@rpath/libswift*.dylib` (not the image's own ID),
+    /// 4. no build-shipped file with that name exists beside `sourceDirectory`,
+    /// 5. `/usr/lib/swift/<name>` is verified present on disk or in the dyld shared cache.
     public static func systemSwiftRuntimeLoads(
         in libraries: [LinkedLibrary],
         rpaths: [RpathEntry],
@@ -744,7 +749,9 @@ public actor BinaryInstaller {
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
         systemLibraryAvailable: (String) -> Bool = BinaryInstaller.isSystemLibraryAvailable
     ) -> [LinkedLibrary] {
-        guard rpaths.contains(where: { isSystemSwiftRuntimeRpath($0.path) }) else {
+        guard rpaths.contains(where: { isSystemSwiftRuntimeRpath($0.path) }),
+              rpaths.allSatisfy({ isAdjacentRpath($0.path) || isSystemSwiftRuntimeRpath($0.path) })
+        else {
             return []
         }
         return libraries.filter { library in
@@ -774,8 +781,8 @@ public actor BinaryInstaller {
         at stagedURL: URL,
         sourceDirectory: URL,
         shell: any ShellExecuting,
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-        systemLibraryAvailable: (String) -> Bool = BinaryInstaller.isSystemLibraryAvailable
+        fileExists: @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        systemLibraryAvailable: @Sendable (String) -> Bool = BinaryInstaller.isSystemLibraryAvailable
     ) async throws -> [LinkedLibrary] {
         let initialResult = try await shell.execute(["/usr/bin/otool", "-L", stagedURL.path])
         guard initialResult.success else {
