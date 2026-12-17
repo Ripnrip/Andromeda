@@ -1069,4 +1069,135 @@ struct BinaryInstallerTests {
         )
         #expect(gen2Companion != installedGen1Bytes)
     }
+
+    // MARK: - System Swift runtime `/usr/lib/swift` `@rpath` normalization (Xcode 27.2)
+
+    @Test
+    func systemSwiftRuntimeLoadsMatchesVerifiedSwiftCompatDylibOnly() {
+        let libs = BinaryInstaller.parseOtoolL("""
+        /tmp/andromeda:
+        \t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)
+        \t@rpath/libswiftCompatibilitySpan.dylib (compatibility version 0.0.0, current version 0.0.0)
+        \t@rpath/libswiftMissing.dylib (compatibility version 0.0.0, current version 0.0.0)
+        \t@rpath/libswiftWeak.dylib (compatibility version 0.0.0, current version 0.0.0, weak)
+        \t@rpath/libcompanion.dylib (compatibility version 0.0.0, current version 0.0.0)
+        \t@rpath/subdir/libswiftNested.dylib (compatibility version 0.0.0, current version 0.0.0)
+        """)
+        let swiftRpath = [BinaryInstaller.RpathEntry(path: "/usr/lib/swift")]
+
+        let matched = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: swiftRpath,
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { _ in false },
+            systemLibraryAvailable: { path in
+                path == "/usr/lib/swift/libswiftCompatibilitySpan.dylib"
+                    || path == "/usr/lib/swift/libswiftWeak.dylib"
+            }
+        )
+        #expect(matched.map(\.installName) == ["@rpath/libswiftCompatibilitySpan.dylib"])
+
+        // Without LC_RPATH /usr/lib/swift, nothing qualifies.
+        let withoutRpath = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: [BinaryInstaller.RpathEntry(path: "@loader_path")],
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { _ in false },
+            systemLibraryAvailable: { _ in true }
+        )
+        #expect(withoutRpath.isEmpty)
+
+        // Never hijack a build-shipped file with the same name beside sourceDirectory.
+        let localCompanionPresent = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: swiftRpath,
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { $0 == "/tmp/build/libswiftCompatibilitySpan.dylib" },
+            systemLibraryAvailable: { _ in true }
+        )
+        #expect(localCompanionPresent.isEmpty)
+        #expect(BinaryInstaller.isSystemSwiftRuntimeRpath("/usr/lib/swift"))
+        #expect(BinaryInstaller.isSystemSwiftRuntimeRpath("/usr/lib/swift/"))
+        #expect(!BinaryInstaller.isSystemSwiftRuntimeRpath("/usr/local/lib/swift"))
+    }
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/clang")
+        && BinaryInstaller.isSystemLibraryAvailable("/usr/lib/swift/libswiftCore.dylib")))
+    func systemSwiftRpathLoadNormalizesToSystemPathAndLaunchesCleanly() async throws {
+        let root = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceDir = root.appendingPathComponent("src")
+        let destDir = root.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        // Build a throwaway stub with install_name `@rpath/libswiftCore.dylib`
+        // so clang emits a real non-weak `@rpath/libswiftCore.dylib` load paired
+        // with `LC_RPATH /usr/lib/swift` (exact Xcode 27.2 release-CLI shape),
+        // then remove the stub from sourceDir before installing.
+        let clang = LiveShell()
+        let stubC = root.appendingPathComponent("stub.c")
+        try "void stub_unused(void) {}\n".write(to: stubC, atomically: true, encoding: .utf8)
+        let stubDylib = root.appendingPathComponent("libswiftCore.dylib")
+        let stubBuild = try await clang.execute([
+            "/usr/bin/clang", "-dynamiclib",
+            "-install_name", "@rpath/libswiftCore.dylib",
+            "-o", stubDylib.path, stubC.path,
+        ])
+        #expect(stubBuild.success)
+
+        let mainC = sourceDir.appendingPathComponent("main.c")
+        try "int main(void) { return 0; }\n".write(to: mainC, atomically: true, encoding: .utf8)
+        let source = sourceDir.appendingPathComponent("andromeda-sim")
+        let link = try await clang.execute([
+            "/usr/bin/clang", "-o", source.path, mainC.path, stubDylib.path,
+            "-Wl,-headerpad_max_install_names",
+            "-Wl,-rpath,/usr/lib/swift",
+        ])
+        #expect(link.success)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.path)
+
+        let beforeOtool = try await clang.execute(["/usr/bin/otool", "-L", source.path])
+        #expect(beforeOtool.success)
+        #expect(BinaryInstaller.parseOtoolL(beforeOtool.output).contains {
+            $0.installName == "@rpath/libswiftCore.dylib" && !$0.isWeak
+        })
+
+        let destination = destDir.appendingPathComponent("andromeda-sim")
+        let report = try await BinaryInstaller().install(source: source, destination: destination)
+
+        #expect(report.companionDylibs.isEmpty)
+        #expect(report.companionDirectory == nil)
+
+        // Installed binary points straight at /usr/lib/swift/libswiftCore.dylib
+        // with no /usr/lib/swift LC_RPATH left over, while source stays untouched.
+        let afterOtool = try await clang.execute(["/usr/bin/otool", "-L", destination.path])
+        #expect(afterOtool.success)
+        let installedLibs = BinaryInstaller.parseOtoolL(afterOtool.output)
+        #expect(installedLibs.contains { $0.installName == "/usr/lib/swift/libswiftCore.dylib" && $0.isSystem })
+        #expect(!installedLibs.contains { $0.installName == "@rpath/libswiftCore.dylib" })
+
+        let installedRpaths = try await rpaths(ofBinaryAt: destination.path)
+        #expect(!installedRpaths.contains(where: BinaryInstaller.isSystemSwiftRuntimeRpath))
+
+        let sourceStillRaw = try await clang.execute(["/usr/bin/otool", "-L", source.path])
+        #expect(BinaryInstaller.parseOtoolL(sourceStillRaw.output).contains {
+            $0.installName == "@rpath/libswiftCore.dylib"
+        })
+
+        let run = try await clang.execute([destination.path])
+        #expect(run.success)
+
+        // Fail-closed regression: if systemLibraryAvailable returns false for a
+        // bogus/missing libswift dylib, install must still fail closed.
+        let failingDest = destDir.appendingPathComponent("andromeda-sim-fail")
+        let denyInstaller = BinaryInstaller(systemLibraryAvailable: { _ in false })
+        await #expect(throws: BinaryInstaller.InstallError.self) {
+            _ = try await denyInstaller.install(source: source, destination: failingDest)
+        }
+        #expect(!FileManager.default.fileExists(atPath: failingDest.path))
+    }
 }

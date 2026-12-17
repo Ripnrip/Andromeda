@@ -120,11 +120,13 @@ sequenceDiagram
 ### Step 0 — Build the release binaries and the standalone harness
 
 ```console
-git fetch origin manus-memory-v1-20261130
-git checkout manus-memory-v1-20261130
-git pull --ff-only origin manus-memory-v1-20261130
+git fetch origin main
+git checkout main
+git pull --ff-only origin main
 
-swift build -c release --product andromeda --product AndromedaHome
+# Build each product separately (SwiftPM honors the last --product flag per invocation).
+swift build -c release --product andromeda
+swift build -c release --product AndromedaHome
 
 mkdir -p /tmp/mv1-accept && chmod 700 /tmp/mv1-accept
 swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library \
@@ -261,4 +263,5 @@ flowchart LR
 - **2026-11-30** — Fail-closed boundary, harness, and `MemoryV1InstalledCapability` authored; connector deliberately left `notReady`.
 - **2026-12-10 (`f5305cf` / `3e5eb4f`)** — Four trust prerequisites implemented (`AppBundleInstaller --revision`, `MemoryV1BuildAttestation`, `MemoryV1StoreIdentityStore`, `MemoryV1UnixServer`/`Client`) and degraded-recall HUD finding closed. macOS CI run `48636539122` passed (`CI / Build & Test (macOS)`).
 - **2026-12-10 (secondary Mac dry run at `f5305cf`)** — Release build, `install-app --revision`, and `codesign --verify --deep --strict` succeeded; stopped cleanly at Step 2 (`provision` exited `1` with `storageUnavailable`) because no pre-existing `~/.multibrain/anima-hot.store` existed on that host and the app was intentionally not opened to invent one.
-- **Pending** — Live `provision` → `inspect-pin` → `exercise` → manual quit/relaunch → `verify-existing` on a macOS 14+ GUI host owning the target store, plus egress and replication receipts.
+- **2026-12-17 (live macOS 26 desktop pass at `main` `f148ae4`)** — **PASS.** Built release `andromeda` and `AndromedaHome`, installed CLI and sealed/signed `AndromedaHome.app` (`codesign --verify --deep --strict` valid on disk), provisioned `0600` `anima-hot.store.identity.json` pinned to the existing hot store, ran `inspect-pin`, completed Launch #1 `exercise --authorize` (`capabilityVerified`), quit `AndromedaHome.app` and verified clean removal of `control.sock` and `session.token`, reopened for Launch #2, and passed `verify-existing --authorize --manual-restart-confirmed` (`capabilityVerified`, same `originalMemoryID` across distinct launch IDs). Private receipts retained off-repo. (Also surfaced Xcode 27.2's non-weak `@rpath/libswiftCompatibilitySpan.dylib` + `LC_RPATH /usr/lib/swift` load on release CLI builds, subsequently normalized automatically by `BinaryInstaller`.)
+- **Remaining separate gates** — Privacy/egress and replication/fanout receipts beyond local SwiftData, plus live installed alias/provenance parity (`infer.write`).
