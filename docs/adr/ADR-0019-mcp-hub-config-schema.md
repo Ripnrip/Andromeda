@@ -42,8 +42,9 @@ hosted server; the hub's runtime layout is deterministic and auditable.
 5. `environment` keys must not be credential-shaped: keys containing
    `secret`/`token`/`key`/`api`/`credential`/`password` (case-insensitive)
    are **rejected at validation** — secrets-bearing servers join only via
-   the SecretsBroker lane (plan §2.3: no raw keys in client env). Benign
-   config keys (`MEMORY_FILE_PATH`-class) pass.
+   the `SecretsBroker` lane (`secretBindings`, see
+   [ADR-0021](ADR-0021-mcp-hub-lease-injection.md); plan §2.3: no raw keys
+   in client env). Benign config keys (`MEMORY_FILE_PATH`-class) pass.
 
 ### Runtime layout
 

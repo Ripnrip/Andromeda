@@ -1,4 +1,5 @@
 import AndromedaMCPHub
+import AndromedaSecrets
 import ArgumentParser
 import Foundation
 import Logging
@@ -52,16 +53,101 @@ struct MCPHubCommand: AsyncParsableCommand {
         @Option(help: "Path to servers.json (default ~/.andromeda/mcp-hub/servers.json).")
         var config: String?
 
+        @Option(name: .long, help: "Keychain service for github_proxy lease resolution (or ANDROMEDA_GITHUB_TOKEN_SERVICE).")
+        var githubTokenService: String?
+
+        @Option(name: .long, help: "Keychain account for github_proxy lease resolution (or ANDROMEDA_GITHUB_TOKEN_ACCOUNT).")
+        var githubTokenAccount: String?
+
+        @Option(name: .long, help: "Keychain service for slack_proxy lease resolution (or ANDROMEDA_SLACK_TOKEN_SERVICE).")
+        var slackTokenService: String?
+
+        @Option(name: .long, help: "Keychain account for slack_proxy lease resolution (or ANDROMEDA_SLACK_TOKEN_ACCOUNT).")
+        var slackTokenAccount: String?
+
+        /// Wires `SecretsBroker` with `MacOSKeychainSecretProvider` only for capabilities
+        /// whose Keychain service+account pair was explicitly configured; unconfigured
+        /// capabilities stay absent so the broker remains fail-closed (ADR-0020/0021).
+        /// Throws `ValidationError` if only half of a service/account pair is supplied.
+        static func makeSecretsBroker(
+            githubService: String?,
+            githubAccount: String?,
+            slackService: String?,
+            slackAccount: String?,
+            environment: [String: String] = ProcessInfo.processInfo.environment,
+            provider: any SecretProviding = MacOSKeychainSecretProvider()
+        ) throws -> SecretsBroker {
+            func resolved(_ option: String?, _ envKey: String) -> String? {
+                guard let value = option ?? environment[envKey], !value.isEmpty else {
+                    return nil
+                }
+                return value
+            }
+
+            func resolvePair(
+                capability: SecretCapabilityID,
+                serviceOption: String?,
+                serviceEnv: String,
+                accountOption: String?,
+                accountEnv: String
+            ) throws -> SecretReference? {
+                let service = resolved(serviceOption, serviceEnv)
+                let account = resolved(accountOption, accountEnv)
+                switch (service, account) {
+                case let (.some(s), .some(a)):
+                    return SecretReference(service: s, account: a)
+                case (.none, .none):
+                    return nil
+                case (.some, .none), (.none, .some):
+                    throw ValidationError(
+                        "partial Keychain reference for \(capability.rawValue): supply both \(serviceEnv) and \(accountEnv) (or both CLI flags)"
+                    )
+                }
+            }
+
+            var catalog: [SecretCapabilityID: SecretReference] = [:]
+            if let ref = try resolvePair(
+                capability: .githubProxy,
+                serviceOption: githubService,
+                serviceEnv: "ANDROMEDA_GITHUB_TOKEN_SERVICE",
+                accountOption: githubAccount,
+                accountEnv: "ANDROMEDA_GITHUB_TOKEN_ACCOUNT"
+            ) {
+                catalog[.githubProxy] = ref
+            }
+            if let ref = try resolvePair(
+                capability: .slackProxy,
+                serviceOption: slackService,
+                serviceEnv: "ANDROMEDA_SLACK_TOKEN_SERVICE",
+                accountOption: slackAccount,
+                accountEnv: "ANDROMEDA_SLACK_TOKEN_ACCOUNT"
+            ) {
+                catalog[.slackProxy] = ref
+            }
+            guard !catalog.isEmpty else {
+                return SecretsBroker()
+            }
+            return SecretsBroker(provider: provider, catalog: catalog)
+        }
+
         func run() async throws {
             let configuration = try MCPHubCommand.loadConfiguration(path: config)
-            let hub = MCPHub(configuration: configuration)
+            let broker = try Self.makeSecretsBroker(
+                githubService: githubTokenService,
+                githubAccount: githubTokenAccount,
+                slackService: slackTokenService,
+                slackAccount: slackTokenAccount
+            )
+            let hub = MCPHub(configuration: configuration, secretsBroker: broker)
             do {
-                try hub.start()
+                try await hub.start()
             } catch let error as MCPHub.MCPHubError {
                 throw ValidationError("hub failed to start: \(error)")
             }
             // Keep alive; readability handlers do the work.
-            print("mcp-hub: hosting \(configuration.servers.count) server(s) — sockets in \(configuration.socketDirectory)")
+            let capabilities = await broker.listedCapabilities().map(\.rawValue).joined(separator: ",")
+            let leaseSummary = capabilities.isEmpty ? "deny-all" : capabilities
+            print("mcp-hub: hosting \(configuration.servers.count) server(s) [secrets: \(leaseSummary)] — sockets in \(configuration.socketDirectory)")
             // Cancellation-aware forever-sleep (Codex round 3): sleeping on
             // .seconds(Double.greatestFiniteMagnitude) traps converting to
             // Duration (_Int128 out of range) — a nan-value loop suspends
@@ -74,7 +160,7 @@ struct MCPHubCommand: AsyncParsableCommand {
 
     struct Validate: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Validate servers.json against the ADR-0019 invariants."
+            abstract: "Validate servers.json against the ADR-0019 / ADR-0021 invariants."
         )
 
         @Option(help: "Path to servers.json.")
@@ -89,8 +175,18 @@ struct MCPHubCommand: AsyncParsableCommand {
                 )
                 let marker = executableExists ? "✅" : "❌"
                 let renderedArguments = server.arguments.joined(separator: " ")
+                let bindingsNote: String
+                if server.secretBindings.isEmpty {
+                    bindingsNote = ""
+                } else {
+                    let renderedBindings = server.secretBindings
+                        .map { "\($0.capability.rawValue)->\($0.environmentKey)" }
+                        .joined(separator: ", ")
+                    bindingsNote = " [secrets: \(renderedBindings)]"
+                }
                 print(
                     "\(marker) \(server.id) — \(server.packageName) [\(server.placement.rawValue)]"
+                        + bindingsNote
                         + " → \(server.command) \(renderedArguments)"
                 )
                 if !executableExists {

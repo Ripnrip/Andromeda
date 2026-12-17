@@ -1,3 +1,4 @@
+import AndromedaSecrets
 import Foundation
 
 // MARK: - Diagnostic scrub
@@ -7,8 +8,10 @@ import Foundation
 public enum DiagnosticScrub {
     private static let markers = [
         "api_key", "api-key", "apikey", "token", "secret", "password",
-        "authorization", "bearer",
+        "authorization", "bearer", "github_pat_",
     ]
+
+    private static let leakDetector = SecretLeakDetector()
 
     /// Scrub the whole line first, then clip. Clipping before the scrub
     /// can cut a credential in half and leave the remaining half loggable.
@@ -27,7 +30,7 @@ public enum DiagnosticScrub {
 
     static func redact(_ line: String) -> String {
         let lower = line.lowercased()
-        if markers.contains(where: { lower.contains($0) }) {
+        if markers.contains(where: { lower.contains($0) }) || !leakDetector.isClean(line) {
             return "<redacted>"
         }
         return line
