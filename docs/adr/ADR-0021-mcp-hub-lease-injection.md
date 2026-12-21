@@ -80,6 +80,70 @@ sequenceDiagram
   - The synchronous `UpstreamSupervisor.ensureRunning()` path fails closed (`asyncSpawnRequired`) if called on a server with `secretBindings`.
 - **Observability & scrubbing:** `HubEvent.secretLeaseInjected` (`🔐`) and `HubEvent.secretLeaseDenied` (`🔒`) record only server ID, curtain capability ID, env var name, or typed `HubSecretLeaseFailureReason` — never secret bytes or Keychain refs. `DiagnosticScrub` additionally scans stderr lines with `SecretLeakDetector` and `github_pat_` so bare tokens printed to stderr are redacted wholesale.
 
+## Operator runbook
+
+### Configure a binding
+
+1. Store the token as a generic-password item in a Keychain visible to the hub
+   process. Record its exact service and account names; the provider does not
+   normalize either value and never opens authentication UI.
+2. Add a `secretBindings` entry to the server as shown above. Put only the
+   capability and the upstream's expected environment-variable name in
+   `servers.json`; do not put a token or Keychain reference in `environment`.
+3. Validate the schema and executable before starting the hub:
+
+   ```console
+   andromeda mcp-hub validate --config ~/.andromeda/mcp-hub/servers.json
+   ```
+
+   Validation confirms the config shape, binding collisions, and executable.
+   It does **not** read Keychain or prove that a secret can be resolved.
+4. Start the hub with both parts of each Keychain reference:
+
+   ```console
+   andromeda mcp-hub run \
+     --config ~/.andromeda/mcp-hub/servers.json \
+     --github-token-service andromeda.github \
+     --github-token-account token
+   ```
+
+   Slack uses `--slack-token-service` and `--slack-token-account`. The
+   equivalent reference-only environment variables are
+   `ANDROMEDA_GITHUB_TOKEN_SERVICE`, `ANDROMEDA_GITHUB_TOKEN_ACCOUNT`,
+   `ANDROMEDA_SLACK_TOKEN_SERVICE`, and `ANDROMEDA_SLACK_TOKEN_ACCOUNT`.
+   A missing half of either pair is a configuration error; a completely
+   omitted pair leaves that capability deny-all.
+
+For launchd, shell exports are not inherited. Add the reference pair as
+arguments or environment variables in the launch-agent plist before installing
+it with the typed `install-launch-agent` flow documented in
+`ops/com.andromeda.mcp-hub.plist`. These values name Keychain items; they are
+not tokens.
+
+### Verify and troubleshoot
+
+`andromeda mcp-hub status` reports socket availability, not Keychain health.
+After a bound server spawns, inspect `~/.andromeda/logs/mcp-hub.jsonl` for:
+
+- `upstream.secret_lease_injected`, followed by `upstream.spawned`: the
+  capability was resolved and injected into that hosted upstream only.
+- `upstream.secret_lease_denied`: the upstream was not launched. Its
+  `f_reason` is safe to report:
+  - `lease_denied`: the capability was not configured, the Keychain presence
+    probe failed, or the lease budget was unavailable.
+  - `secret_unavailable`: the provider failed between the presence probe and
+    the one-shot resolution.
+  - `invalid_secret_value`: a provider returned an empty value or a value
+    containing a NUL byte after the lease was granted.
+  - `async_spawn_required`: a caller used the synchronous supervisor path for
+    a server with bindings.
+
+Check Keychain access as the same login user and session that runs the hub.
+Never print the item value while diagnosing. Correct the reference or item,
+then retry the spawn (or restart the hub if startup exited) so it mints a fresh
+one-shot lease. Rotation is picked up on the next spawn or respawn; it does not
+change the environment of an already-running upstream.
+
 ## Rollback
 
 Remove `secretBindings` from affected server entries in `servers.json` (or omit the CLI/env Keychain reference options so `SecretsBroker` returns to deny-all). No Keychain items, schemas, or existing secret-free servers are modified.
