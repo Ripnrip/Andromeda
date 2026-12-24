@@ -74,9 +74,3 @@ Point Anthropic clients at `http://127.0.0.1:8080` instead of `https://api.anthr
 ## Upstream Attribution
 
 Logic and header contract follow montevive/autocache (MIT). This is a Swift-native synthesis for Andromeda, not a line-for-line Go translation of every tokenizer backend. V1 ships the heuristic tokenizer; offline/Anthropic tokenizer modes remain future work.
-
-## Related
-
-- [[Gateway Plan]]
-- [[Gateway Stubs]]
-- [[ANDROMEDA-MAIN-BRAIN]]

@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-12-03  
-**Related:** BIN-43 lane, `docs/plans/SHARED-MCP-HUB.md` §3 Phase 3, ADR-0019
+**Related:** BIN-43 lane, ADR-0019
 
 ## Context
 

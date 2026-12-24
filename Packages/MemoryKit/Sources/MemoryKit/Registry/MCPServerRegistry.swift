@@ -161,7 +161,7 @@ public struct MCPServerRegistry: Sendable {
 
     // MARK: Catalog seeds (config inventory)
 
-    /// 📜 Known configured MCP packages from MCP-SPRAWL-PROBLEM.md host inventory.
+    /// 📜 Known configured MCP packages from the 2026-07 host inventory.
     /// Config-only — `isLive` false until a scan attaches processes.
     public static func catalogSeeds() -> [MCPServerEntity] {
         let cursorPackages: [(String, String)] = [

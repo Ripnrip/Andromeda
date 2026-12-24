@@ -8,7 +8,7 @@
 The Andromida complexity curtain standard locks a small agent verb surface and
 separates durable intake from live operator projections. Prior docs treated
 SwiftData as the hot SoT and `memory.store` / `memory.recall` as the client
-verbs ([MEMORY-CURTAIN-CONSOLIDATION.md](../MEMORY-CURTAIN-CONSOLIDATION.md)).
+verbs ([memory architecture](../MEMORY-ARCHITECTURE.md)).
 The new standard (shared as `andromida-complexity-curtain.md`) elevates a
 **JSON outbox** as write authority and a **fail-open live projection**
 (Realm-shaped) for queue awareness.

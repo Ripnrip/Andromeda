@@ -1,10 +1,10 @@
-# Setup + Doctor (BIN-212 / BIN-213)
+# Setup and Doctor
 
-Host-first, idempotent commands on `andromeda-runtime` for the M4 tools/MCP broker.
+Host-first, idempotent commands on `andromeda-runtime` for the MCP tool broker.
 
-## What Tom runs after merge
+## Run it
 
-On the **host** (Studio / Mac with Keychain):
+On the **host** (a Mac with Keychain):
 
 ```bash
 # 1) Seed Keychain from env (values never printed) + write guest mcp.json
@@ -29,7 +29,7 @@ andromeda-runtime serve \
 andromeda-runtime doctor --guest-config ~/Developer/AndromedaData/guest-mcp.json
 ```
 
-On the **VM** (agent-habitat / Tom’s guest):
+On the **guest VM**:
 
 - Copy only `guest-mcp.json` (URL + `ANDROMEDA_MCP_BEARER_TOKEN`).
 - **Do not** put `GITHUB_TOKEN`, `ghp_*`, `xoxb-*`, or Slack tokens in the guest.
@@ -39,7 +39,7 @@ On the **VM** (agent-habitat / Tom’s guest):
 
 **Stable curtain IDs** (control plane): `github_proxy`, `slack_proxy` — clients never see Linear/Multica/n8n brands.
 
-**Guest MCP tool names** (M4 curated surface, still intentional for M5): `andromeda_github_get_me`, `andromeda_github_request`, `andromeda_slack_post_message`, `andromeda_slack_request`.
+**Guest MCP tool names**: `andromeda_github_get_me`, `andromeda_github_request`, `andromeda_slack_post_message`, `andromeda_slack_request`.
 
 These MCP names are the brokered implementation behind the curtain IDs; renaming `tools/list` 1:1 onto `github_proxy`/`slack_proxy` is a follow-up once VM configs and the live e2e proof are retargeted. Until then, status stays 🚧 in `ANDROMEDA-CONTROL-PLANE.md`.
 
@@ -56,8 +56,3 @@ Operators track work in Linear / Multica / Slack — those brands never appear i
 | `doctor` | `--health-url` / `--qdrant-url` / `--mcp-url` | Override probes |
 
 Exit code `1` if any checklist row is `fail`.
-
-## Relation to PR #28 / #29
-
-- **PR #29** (M4 curated broker + Keychain) is the tools pillar to merge.
-- **PR #28** (Autocache `/v1/mcp` env-vault prototype) contributed the checklist UX shape; this doc’s commands live on **runtime v2**, not Autocache-main.
