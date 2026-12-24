@@ -230,15 +230,20 @@ public actor BinaryInstaller {
     /// Injected `rename(2)` so tests can fail the executable publish after
     /// companions have already been renamed into the destination directory.
     private let renamePaths: @Sendable (String, String) -> Int32
+    /// Checks whether a `/usr/lib/swift/<name>` system dylib resolves on disk or
+    /// in the macOS dyld shared cache (`dlopen_preflight`). Injected for unit tests.
+    private let systemLibraryAvailable: @Sendable (String) -> Bool
 
     public init(
         shell: (any ShellExecuting)? = LiveShell(),
         fileManager: FileManager = .default,
-        renamePaths: (@Sendable (String, String) -> Int32)? = nil
+        renamePaths: (@Sendable (String, String) -> Int32)? = nil,
+        systemLibraryAvailable: (@Sendable (String) -> Bool)? = nil
     ) {
         self.shell = shell ?? LiveShell()
         self.fileManager = fileManager
         self.renamePaths = renamePaths ?? { old, new in rename(old, new) }
+        self.systemLibraryAvailable = systemLibraryAvailable ?? Self.isSystemLibraryAvailable
     }
 
     /// Run the full install transaction and return its report.
@@ -293,17 +298,32 @@ public actor BinaryInstaller {
             throw cleanupAndThrow(.chmodFailed(error.localizedDescription))
         }
 
-        // 4. Inspect linked libraries. Required adjacent dylibs must exist
-        //    next to the source or already next to the destination (HAB-625).
-        //    Source-adjacent companions are staged+signed+published (HAB-626).
-        //    Companions are inspected too — nested required adjacent names
-        //    join the same fail-closed + stage set (HAB-674). Every image
+        // 4. Inspect linked libraries. Normalize Apple `/usr/lib/swift` system
+        //    Swift runtime `@rpath/libswift*.dylib` loads on the staged copy
+        //    (e.g., Xcode 27.2's non-weak `@rpath/libswiftCompatibilitySpan.dylib`)
+        //    to direct `/usr/lib/swift/<name>` system loads before checking
+        //    adjacent-rpath and companion invariants. Required adjacent dylibs
+        //    must exist next to the source or already next to the destination
+        //    (HAB-625). Source-adjacent companions are staged+signed+published
+        //    (HAB-626). Companions are inspected too — nested required adjacent
+        //    names join the same fail-closed + stage set (HAB-674). Every image
         //    with an @rpath load must declare only adjacent rpaths (PR #88).
         let sourceDirectory = source.deletingLastPathComponent()
+        let sourceAdjacentNames = Set(
+            (try? fileManager.contentsOfDirectory(atPath: sourceDirectory.path)) ?? []
+        )
         let libraries: [LinkedLibrary]
         let initialExecutableLibraries: [LinkedLibrary]
         do {
-            let initial = try await loadLinkedLibraries(at: stagingURL)
+            let initial = try await Self.normalizeSystemSwiftRuntimeLoads(
+                at: stagingURL,
+                sourceDirectory: sourceDirectory,
+                shell: shell,
+                fileExists: { path in
+                    sourceAdjacentNames.contains(URL(fileURLWithPath: path).lastPathComponent)
+                },
+                systemLibraryAvailable: systemLibraryAvailable
+            )
             initialExecutableLibraries = initial
             libraries = try await expandLinkedLibraries(
                 initial: initial,
@@ -686,6 +706,141 @@ public actor BinaryInstaller {
             throw InstallError.linkedLibraryInspectionFailed(result.output)
         }
         return Self.parseOtoolRpaths(result.output)
+    }
+
+    /// Apple's SIP-protected Swift runtime directory in the macOS dyld shared cache.
+    public static let systemSwiftRuntimeRpath = "/usr/lib/swift"
+
+    /// True when an `LC_RPATH` entry points at Apple's system Swift runtime (`/usr/lib/swift`).
+    public static func isSystemSwiftRuntimeRpath(_ path: String) -> Bool {
+        let normalized = path.hasSuffix("/") ? String(path.dropLast()) : path
+        return normalized == systemSwiftRuntimeRpath
+    }
+
+    /// True when a system library path resolves on disk or in the macOS dyld shared cache.
+    public static func isSystemLibraryAvailable(_ path: String) -> Bool {
+        if FileManager.default.fileExists(atPath: path) {
+            return true
+        }
+        #if canImport(Darwin)
+            return dlopen_preflight(path)
+        #else
+            return false
+        #endif
+    }
+
+    /// Identifies non-weak `@rpath/libswift*.dylib` loads that resolve to Apple's
+    /// system Swift runtime (`/usr/lib/swift`) rather than a build-shipped companion.
+    ///
+    /// Xcode 27.2 emits non-weak `@rpath/libswiftCompatibilitySpan.dylib` with
+    /// `LC_RPATH /usr/lib/swift` on release SwiftPM executables. Fails closed
+    /// unless every invariant holds:
+    /// 1. the Mach-O image declares `LC_RPATH /usr/lib/swift`,
+    /// 2. every declared `LC_RPATH` is either adjacent or `/usr/lib/swift` (no
+    ///    competing unsupported search directory like `@executable_path/../lib`),
+    /// 3. the load is a flat `@rpath/libswift*.dylib` (not the image's own ID),
+    /// 4. no build-shipped file with that name exists beside `sourceDirectory`,
+    /// 5. `/usr/lib/swift/<name>` is verified present on disk or in the dyld shared cache.
+    public static func systemSwiftRuntimeLoads(
+        in libraries: [LinkedLibrary],
+        rpaths: [RpathEntry],
+        ownName: String,
+        sourceDirectory: URL? = nil,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        systemLibraryAvailable: (String) -> Bool = BinaryInstaller.isSystemLibraryAvailable
+    ) -> [LinkedLibrary] {
+        guard rpaths.contains(where: { isSystemSwiftRuntimeRpath($0.path) }),
+              rpaths.allSatisfy({ isAdjacentRpath($0.path) || isSystemSwiftRuntimeRpath($0.path) })
+        else {
+            return []
+        }
+        return libraries.filter { library in
+            guard !library.isWeak,
+                  library.installName.hasPrefix("@rpath/"),
+                  let name = library.adjacentFileName,
+                  name != ownName,
+                  name.hasPrefix("libswift"),
+                  name.hasSuffix(".dylib")
+            else {
+                return false
+            }
+            if let sourceDirectory,
+               fileExists(sourceDirectory.appendingPathComponent(name).path)
+            {
+                return false
+            }
+            return systemLibraryAvailable("\(systemSwiftRuntimeRpath)/\(name)")
+        }
+    }
+
+    /// Rewrites verified `/usr/lib/swift` `@rpath/libswift*.dylib` loads on a staged
+    /// binary to direct `/usr/lib/swift/<name>` system paths and removes `/usr/lib/swift`
+    /// `LC_RPATH` entries so downstream adjacent-rpath, signing, and launchd checks
+    /// observe a clean system load. Returns the resulting `otool -L` load list.
+    public static func normalizeSystemSwiftRuntimeLoads(
+        at stagedURL: URL,
+        sourceDirectory: URL,
+        shell: any ShellExecuting,
+        fileExists: @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        systemLibraryAvailable: @Sendable (String) -> Bool = BinaryInstaller.isSystemLibraryAvailable
+    ) async throws -> [LinkedLibrary] {
+        let initialResult = try await shell.execute(["/usr/bin/otool", "-L", stagedURL.path])
+        guard initialResult.success else {
+            throw InstallError.linkedLibraryInspectionFailed(initialResult.output)
+        }
+        let initial = Self.parseOtoolL(initialResult.output)
+        let rpaths = try await loadRpaths(at: stagedURL, shell: shell)
+        let systemLoads = systemSwiftRuntimeLoads(
+            in: initial,
+            rpaths: rpaths,
+            ownName: stagedURL.lastPathComponent,
+            sourceDirectory: sourceDirectory,
+            fileExists: fileExists,
+            systemLibraryAvailable: systemLibraryAvailable
+        )
+        guard !systemLoads.isEmpty else {
+            return initial
+        }
+
+        var rewritten: Set<String> = []
+        for load in systemLoads {
+            guard let name = load.adjacentFileName, rewritten.insert(load.installName).inserted else {
+                continue
+            }
+            let target = "\(systemSwiftRuntimeRpath)/\(name)"
+            let changeResult = try await shell.execute([
+                "/usr/bin/install_name_tool",
+                "-change", load.installName,
+                target,
+                stagedURL.path,
+            ])
+            guard changeResult.success else {
+                throw InstallError.companionRewriteFailed(
+                    "install_name_tool -change \(load.installName) -> \(target): \(changeResult.output)"
+                )
+            }
+        }
+
+        var deletedRpaths: Set<String> = []
+        for entry in rpaths where isSystemSwiftRuntimeRpath(entry.path) {
+            guard deletedRpaths.insert(entry.path).inserted else { continue }
+            let deleteResult = try await shell.execute([
+                "/usr/bin/install_name_tool",
+                "-delete_rpath", entry.path,
+                stagedURL.path,
+            ])
+            guard deleteResult.success else {
+                throw InstallError.companionRewriteFailed(
+                    "install_name_tool -delete_rpath \(entry.path): \(deleteResult.output)"
+                )
+            }
+        }
+
+        let updatedResult = try await shell.execute(["/usr/bin/otool", "-L", stagedURL.path])
+        guard updatedResult.success else {
+            throw InstallError.linkedLibraryInspectionFailed(updatedResult.output)
+        }
+        return Self.parseOtoolL(updatedResult.output)
     }
 
     /// PR #88 (Codex thread, BinaryInstaller:158): `@rpath/<name>` loads used

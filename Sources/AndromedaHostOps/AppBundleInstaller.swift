@@ -253,9 +253,26 @@ public actor AppBundleInstaller {
         // HAB-675: inspect companions too — nested required adjacent names
         // join the same fail-closed + stage set (BinaryInstaller HAB-674).
         // PR #88: images with @rpath loads must declare adjacent rpaths only.
+        // Normalize Xcode 27.2 `/usr/lib/swift` system Swift `@rpath` loads on
+        // the staged inner binary to direct `/usr/lib/swift/<name>` loads first.
+        let sourceAdjacentNames = Set(
+            (try? fileManager.contentsOfDirectory(atPath: sourceDirectory.path)) ?? []
+        )
         let libraries: [BinaryInstaller.LinkedLibrary]
         do {
-            let initial = try await loadLinkedLibraries(at: innerBinary)
+            let initial: [BinaryInstaller.LinkedLibrary]
+            do {
+                initial = try await BinaryInstaller.normalizeSystemSwiftRuntimeLoads(
+                    at: innerBinary,
+                    sourceDirectory: sourceDirectory,
+                    shell: shell,
+                    fileExists: { path in
+                        sourceAdjacentNames.contains(URL(fileURLWithPath: path).lastPathComponent)
+                    }
+                )
+            } catch let error as BinaryInstaller.InstallError {
+                throw mapRpathError(error)
+            }
             libraries = try await expandLinkedLibraries(
                 initial: initial,
                 sourceDirectory: sourceDirectory,
@@ -520,6 +537,9 @@ public actor AppBundleInstaller {
     private func mapRpathError(_ error: BinaryInstaller.InstallError) -> InstallError {
         if case let .rpathUnsupported(detail, rpath) = error {
             return .rpathUnsupported(detail: detail, rpath: rpath)
+        }
+        if case let .companionRewriteFailed(detail) = error {
+            return .stagingFailed(detail)
         }
         if case let .linkedLibraryInspectionFailed(detail) = error {
             return .linkedLibraryInspectionFailed(detail)
