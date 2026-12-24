@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Shared MCP hub — hosts upstream MCP servers behind per-agent shims
-  (docs/plans/SHARED-MCP-HUB.md, ADR-0019).
+  (ADR-0019).
 
   KeepAlive=true: the hub is infrastructure — a crash restarts it. This
   differs from the HUD plist (RunAtLoad-only; quitting via menu must stay

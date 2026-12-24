@@ -2,6 +2,15 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-24 — Documentation reset
+
+### Changed
+- Rewrote the README, control plane and memory architecture pages as short introductions.
+- Trimmed the data contracts to the numbered sections source code cites, and the project-tracking page to its routing guide.
+
+### Removed
+- Dated proofs, plans, incident notes, host runbooks, superseded architecture drafts and per-PR screenshots. They remain in git history; older entries below still name them.
+
 ## 2026-12-14 — Memory v1 trust chain & installed acceptance runbook (twinkie)
 
 **Tone hat:** Archivist with a compass

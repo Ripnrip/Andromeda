@@ -1,87 +1,7 @@
-# Data Contracts — Multi-Brain Orchestration
+# Data Contracts
 
-Every schema, boundary, and shape the components agree on. If two pieces disagree, this doc wins. All shapes are **provisional against verified sources**; confirm live columns before coding (extractors carry `PRAGMA table_info` guards).
-
-## 1. Source: claude-mem (`~/.claude-mem/claude-mem.db`, SQLite)
-
-Verified columns (2026-07-01). Attribution rides on `sdk_sessions`, **not** `observations.agent_type` (which is NULL).
-
-```
-observations(
-  type,            -- bugfix|feature|refactor|discovery|decision|change
-  title, subtitle, narrative,
-  concepts,        -- e.g. how-it-works|gotcha|pattern|trade-off (delimited)
-  files_modified,
-  project,
-  content_hash,    -- dedup key
-  memory_session_id,
-  created_at_epoch,
-  agent_type,      -- NULL (do not use)
-  agent_id         -- NULL (do not use)
-)
-session_summaries(
-  request, investigated, learned, completed, next_steps,
-  project, memory_session_id, created_at_epoch
-)
-sdk_sessions(
-  memory_session_id, project,
-  platform_source,  -- 'claude' | 'codex'  ← attribution source
-  started_at_epoch
-)
-```
-
-**Day window query (canonical):**
-```sql
-SELECT o.type, o.title, o.subtitle, o.narrative, o.concepts,
-       o.files_modified, o.project, o.content_hash, o.memory_session_id,
-       COALESCE(s.platform_source,'claude') AS agent
-FROM observations o
-LEFT JOIN sdk_sessions s USING (memory_session_id)
--- NOTE (Wave-1 fix): created_at_epoch is in MILLISECONDS → multiply boundaries by 1000; keep UTC (no localtime).
-WHERE o.created_at_epoch >= strftime('%s','now','start of day','-1 day') * 1000
-  AND o.created_at_epoch <  strftime('%s','now','start of day')          * 1000
-ORDER BY o.project, agent, o.created_at_epoch;
-```
-
-## 2. Source: local Hermes (`~/.hermes/state.db`, SQLite FTS5)
-
-- `messages_fts` / `messages_fts_trigram` — full-text over messages; query the day's rows.
-- `~/.hermes/skills/.usage.json` — per-skill `use_count`/`view_count`/`patch_count` + timestamps → maps to `insight/pattern` notes (skill attribution).
-- `~/.hermes/memories/MEMORY.md` — freeform note store (secondary).
-
-## 3. Source: Multica (native Postgres, `127.0.0.1:5442`)
-
-Creds from Multica `.env` (`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB=multica`). **As-built:** native stack on Studio (not Docker `:5432`). Extractor: `bin/extract_multica.py` (agent task queue / learnings). Tag `agent: multica`.
-
-## 4. Source: habitat-VM Hermes (SSH)
-
-`ssh habitat "sqlite3 ~/.hermes/state.db '<query>'"` — read-only over Tailscale. Tag `agent: hermes-vm`. **Must degrade gracefully** if the VM is unreachable at run time.
-
-## 5. Digest (extractor output → Letta `read_sources` / `consolidate.py` input)
-
-```json
-{
-  "date": "2026-07-01",
-  "generated_at": "2026-07-02T02:30:11Z",
-  "groups": [
-    {
-      "project": "Portfolio",
-      "agent": "claude-code",
-      "platform_source": "claude",
-      "sessions": ["<memory_session_id>", "..."],
-      "observations": [
-        {"type": "discovery", "title": "...", "narrative": "...",
-         "concepts": ["gotcha"], "files": ["path"], "content_hash": "sha256:..."}
-      ],
-      "summaries": [
-        {"request": "...", "learned": "...", "next_steps": "...", "session": "<id>"}
-      ]
-    }
-  ],
-  "sources_status": {"claude-mem": "ok", "hermes": "ok", "multica": "ok", "hermes-vm": "unreachable"}
-}
-```
-`sources_status` is mandatory — the health check and Daily Brief read it.
+The schemas the memory code agrees on. Source files and tests cite these sections by
+number, so the numbers stay fixed even where earlier sections have been removed.
 
 ## 6. Deposit: session-learning note (`07-Sessions/YYYY-MM-DD--<project>--<agent>.md`)
 
@@ -113,20 +33,6 @@ notes. Readers MUST treat missing/unknown visibility as `private`; cloak, secret
 credential, token, password, or key markers force `internal`. Python writers do not
 yet enforce this field consistently, so local success is not proof of safe egress.
 
-## 7. Deposit: daily digest block (appended to `02-Daily/YYYY-MM-DD.md`)
-
-```markdown
-## Agent Learnings
-- **Portfolio** (claude-code): [[2026-07-01--Portfolio--claude]] — 3 insights
-- **multibrain** (codex): [[2026-07-01--multibrain--codex]] — 5 insights
-```
-Append-only; never rewrites the human-authored parts of the daily note.
-
-## 8. Digest outputs
-
-- **Daily Brief** `06-Journal/YYYY-MM-DD Brief.md` (`type: daily-brief`): `## Yesterday`, `## Insights Ahead`, `## Health`.
-- **Weekly Retro** `06-Journal/YYYY-Www Retro.md` (`type: weekly-retro`): `## Themes`, `## Key Learnings`, `## Surprising Connections`, `## Contradictions`, `## Progress`.
-
 ## 9. `~/.multibrain/health.json` (health monitor output; UI + alert input)
 
 `ok` may be `true` | `false` | `null`. When `status: "n/a"`, the check is intentionally skipped (Phase-1 satellite or feature gated) and does **not** contribute red.
@@ -151,12 +57,12 @@ Append-only; never rewrites the human-authored parts of the daily note.
 }
 ```
 
-Satellite example (Book): `ladybug_query` / `letta_api` → `{"ok": null, "status": "n/a", "detail": "n/a (satellite — no … hub)"}`.
+Satellite example: `ladybug_query` / `letta_api` → `{"ok": null, "status": "n/a", "detail": "n/a (satellite — no … hub)"}`.
 
 ## 10. Letta tool signatures (custom tools)
 
 ```
-read_sources(date: str) -> Digest            # §5
+read_sources(date: str) -> Digest           
 write_vault_note(note: SessionNote) -> path   # §6/§7, via claude-obsidian transport
 graphify_update() -> {colorGroups: int, communities: int}
 index_ladybug() -> {nodes: int, vectors: int}
@@ -164,14 +70,6 @@ query_graph(q: str) -> [GraphHit]             # graphify MCP
 vector_search(q: str, k: int) -> [Hit]        # LadybugDB HNSW
 generate_daily_brief(date: str) -> path       # §8
 generate_weekly_retro(week: str) -> path      # §8
-```
-
-## 11. Dedup ledger (`~/.multibrain/state.db`)
-
-```
-consolidated(content_hash TEXT PRIMARY KEY, date TEXT, note_path TEXT, first_seen_epoch INT)
-baselines(metric TEXT, value REAL, updated_epoch INT)
-alerts(fingerprint TEXT, state TEXT, first_epoch INT, last_epoch INT)   -- alert dedup
 ```
 
 ## 12. Anima Hot Capture Store (SwiftData)

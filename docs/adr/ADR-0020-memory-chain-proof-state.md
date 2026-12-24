@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-09-20)
 - **Tickets:** Multica HAB-599 / HAB-600 / HAB-602 · Linear BIN-287 / BIN-247 / BIN-197
-- **Related:** ADR-0019 (mcp-hub config schema) · `docs/plans/LETTA-MEMORY-INGRESS.md`
+- **Related:** ADR-0019 (mcp-hub config schema)
 - **Writer:** `MemoryChainProofRunner` (AndromedaMCPHub) — HUD remains read-only
 
 ## Context

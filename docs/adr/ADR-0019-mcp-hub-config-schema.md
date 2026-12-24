@@ -2,7 +2,7 @@
 
 - **Status:** accepted (Phase 1 MVP)
 - **Date:** 2026-09-08
-- **Context:** docs/plans/SHARED-MCP-HUB.md (Pillar 2 — MCP home)
+- **Context:** Pillar 2 — MCP home
 
 ## Decision
 

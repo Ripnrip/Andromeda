@@ -26,8 +26,7 @@ reach a service from another machine.
 1. Run the leak-grep checklist (multibrain `docs/PUBLIC-REPO-HYGIENE.md`).
 2. If a doc needs the real specifics, it belongs in multibrain — write it there,
    link it by name, and keep a placeholder projection here.
-3. `docs/FLEET.md` here is a **projection** of the canonical multibrain file —
-   keep placeholders, never byte-copy real values.
+3. Host inventories, runbooks and incident notes stay private. Do not mirror them here.
 
 ## Why
 

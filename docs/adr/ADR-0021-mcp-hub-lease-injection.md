@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Related:** ADR-0019 (MCP hub config schema), ADR-0020 (`SecretsBroker` capability leases), `docs/plans/SHARED-MCP-HUB.md` §2.3 / §3 Phase 3
+- **Related:** ADR-0019 (MCP hub config schema), ADR-0020 (`SecretsBroker` capability leases)
 
 ## Context
 

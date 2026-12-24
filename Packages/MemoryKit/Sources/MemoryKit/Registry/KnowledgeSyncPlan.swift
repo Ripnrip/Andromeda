@@ -52,7 +52,7 @@ public enum KnowledgeSyncDestination: String, Sendable, Equatable, CaseIterable 
         }
     }
 
-    /// Canonical observe status for this destination (`docs/KNOWLEDGE-STACK.md`, 2026-10).
+    /// Canonical observe status for this destination (as of 2026-10).
     public var canonicalStatus: KnowledgeSyncDestinationStatus {
         switch self {
         case .memoryMd, .claudeMem, .graphify, .qdrant: return .live
@@ -172,7 +172,7 @@ public struct KnowledgeSyncPlan: Sendable, Equatable, Codable {
         self.generatedAt = generatedAt
     }
 
-    /// Canonical live matrix from `docs/KNOWLEDGE-STACK.md` (as of 2026-10),
+    /// Canonical live matrix (as of 2026-10),
     /// projected through opaque capability ids.
     public static func canonical(now: Date = Date()) -> KnowledgeSyncPlan {
         KnowledgeSyncPlan(
