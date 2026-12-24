@@ -272,19 +272,6 @@ jobs:
           # with 0 tests — fail loudly instead. (grep, not rg — runners may lack rg.)
           printf '%s\n' "$out" | grep -q 'in 7 suites' || { echo 'heavy-suite selection shrank — expected 7 suites; update the filters above'; exit 1; }
 
-      - name: TEMP stress HUD identifier suite
-        if: steps.scope.outputs.run_root == 'true'
-        shell: bash
-        run: |
-          set +e
-          fails=0
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            swift test --skip-build --filter HUDIdentifierTests > /tmp/hud-stress.log 2>&1 || fails=$((fails+1))
-            grep -E '🔍|✘|Test run with' /tmp/hud-stress.log
-          done
-          echo "stress failures: ${fails}/10"
-          [ "$fails" -eq 0 ]
-
       # Compile gate BEFORE the tolerant record steps. Record mode fails the
       # test runs on purpose (continue-on-error below), which also swallows
       # COMPILE failures — and the artifact then re-uploads the previously
