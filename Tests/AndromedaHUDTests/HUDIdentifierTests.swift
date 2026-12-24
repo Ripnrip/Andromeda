@@ -30,9 +30,15 @@ struct HUDIdentifierTests {
         var identifiers: Set<String> = []
         private(set) var visitedCount = 0
         var debugDump: [String] = []
+        /// Lets an abandoned walk stop, so it cannot query a later test's window.
+        let isCancelled: @Sendable () -> Bool
+
+        init(isCancelled: @escaping @Sendable () -> Bool) {
+            self.isCancelled = isCancelled
+        }
 
         mutating func visit(_ element: AXUIElement, depth: Int = 0) {
-            guard depth < 30 else { return }
+            guard depth < 30, !isCancelled() else { return }
             visitedCount += 1
 
             let identifier = Self.string(element, kAXIdentifierAttribute as CFString) ?? ""
@@ -89,6 +95,18 @@ struct HUDIdentifierTests {
         }
     }
 
+    /// Shared between the background walker and the pumping main thread.
+    private struct WalkProgress: Sendable {
+        var identifiers: Set<String> = []
+        var visitedCount = 0
+        var attempts = 0
+        var dump: [String] = []
+        var isCancelled = false
+    }
+
+    /// Hang guard only: a healthy walk returns as soon as the HUD appears.
+    private static let walkCeiling: TimeInterval = 60
+
     private func identifiers<Content: View>(in view: Content, frame: CGSize) -> Set<String> {
         // SwiftUI's AX bridge needs a live NSApplication to materialize
         // hosted accessibility elements — and the window server needs the
@@ -124,31 +142,52 @@ struct HUDIdentifierTests {
         // thread while the main runloop pumps — the AX connection is serviced
         // by the app's main loop, so querying it *from* the main thread
         // dead-ends in kAXErrorNotImplemented (-25208).
-        let store = OSAllocatedUnfairLock(
-            initialState: (identifiers: Set<String>(), visitedCount: 0, dump: [] as [String])
-        )
+        //
+        // The walk is polled, not timed. A busy runner can stall single AX
+        // queries for seconds (each has its own system timeout), and a walk
+        // that starts before SwiftUI attaches its elements completes with none.
+        // So repeat until the glass appears, and only give up at the ceiling.
+        let store = OSAllocatedUnfairLock(initialState: WalkProgress())
         let semaphore = DispatchSemaphore(value: 0)
+        let started = Date()
         DispatchQueue.global(qos: .userInitiated).async {
-            let appElement = AXUIElementCreateApplication(getpid())
-            var walk = AccessibilityWalk()
-            walk.visit(appElement)
-            let found = walk.identifiers
-            let visitedCount = walk.visitedCount
-            let dump = walk.debugDump
-            store.withLock { $0 = (found, visitedCount, dump) }
+            let isCancelled: @Sendable () -> Bool = { store.withLock { $0.isCancelled } }
+            while !isCancelled() {
+                store.withLock { $0.attempts += 1 }
+                var walk = AccessibilityWalk(isCancelled: isCancelled)
+                walk.visit(AXUIElementCreateApplication(getpid()))
+                let (found, visitedCount, dump) = (walk.identifiers, walk.visitedCount, walk.debugDump)
+                store.withLock {
+                    $0.identifiers = found
+                    $0.visitedCount = visitedCount
+                    $0.dump = dump
+                }
+                if found.contains(where: { $0.hasPrefix("hud") }) { break }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
             semaphore.signal()
         }
-        let deadline = Date().addingTimeInterval(10)
-        while semaphore.wait(timeout: .now()) == .timedOut && Date() < deadline {
+        let deadline = started.addingTimeInterval(Self.walkCeiling)
+        var finished = false
+        while !finished, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            finished = semaphore.wait(timeout: .now()) == .success
         }
-        let (found, visitedCount, dump) = store.withLock { $0 }
+        let progress = store.withLock { state in
+            state.isCancelled = true
+            return state
+        }
+        let found = progress.identifiers
+        let elapsed = Date().timeIntervalSince(started)
+        let summary = "attempts \(progress.attempts), \(String(format: "%.1f", elapsed))s, "
+            + "last walk visited \(progress.visitedCount) nodes, identifiers \(found.sorted())"
 
-        if found.isEmpty || ProcessInfo.processInfo.environment["HUD_AX_DEBUG"] != nil {
-            print("🔍 AX walk diagnostics — visited \(visitedCount) nodes, identifiers \(found.sorted())")
-            for line in dump {
-                print("🌳 \(line)")
-            }
+        print("🔍 AX walk: \(summary)")
+        if !finished {
+            Issue.record("AX walk never saw the HUD: \(summary)")
+        }
+        for line in progress.dump {
+            print("🌳 \(line)")
         }
         window.orderOut(nil)
         return found
