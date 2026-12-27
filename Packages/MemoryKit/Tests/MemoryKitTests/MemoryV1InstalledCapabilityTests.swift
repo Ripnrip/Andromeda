@@ -201,14 +201,14 @@ struct MemoryV1InstalledCapabilityTests {
             preStoreContentHashFetch: { _ in throw PreStoreFetchFailure() }
         )
         await #expect(throws: MemoryV1InstalledFailure.storageUnavailable) {
-            try await failed.retainSynthetic(key: Self.key, session: session)
+            try await failed.retainSynthetic(key: Self.key, session: session, encoding: .capabilityCheck)
         }
         let cancelled = try MemoryV1SwiftDataAuthority(
             appOwnedContainer: container, runningIdentity: identity, session: session,
             preStoreContentHashFetch: { _ in throw CancellationError() }
         )
         await #expect(throws: CancellationError.self) {
-            try await cancelled.retainSynthetic(key: Self.key, session: session)
+            try await cancelled.retainSynthetic(key: Self.key, session: session, encoding: .capabilityCheck)
         }
         #expect(try await container.count() == 0)
     }
@@ -259,9 +259,74 @@ struct MemoryV1InstalledCapabilityTests {
         let writer = Self.session()
         let writerAuthority = try MemoryV1SwiftDataAuthority(appOwnedContainer: reopened, runningIdentity: identity, session: writer,
                                                             makeID: { Self.store })
-        let replayed = try await writerAuthority.retainSynthetic(key: Self.key, session: writer)
+        let replayed = try await writerAuthority.retainSynthetic(
+            key: Self.key, session: writer, encoding: .capabilityCheck
+        )
         #expect(replayed == initial.original)
         #expect(try await reopened.count() == 1)
+    }
+
+    /// Installed alias encoding persists ADR provenance/tags, stays private, and never fans out.
+    /// Scratch reopen + verify-existing proves the durable row survives a distinct launch ID.
+    @Test func inferAliasEncodingSurvivesScratchReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-infer-alias-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer {
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { Issue.record("Scratch infer-alias fixture cleanup failed.") }
+        }
+        let url = directory.appendingPathComponent("fixture.store")
+        let pin = try Self.pin()
+        let container = try SwiftDataContainer.createOnDisk(at: url)
+        let writerSession = Self.session()
+        let writerIdentity = MemoryV1InstalledIdentity(pin: pin, launchID: Self.launch)
+        let writer = try MemoryV1SwiftDataAuthority(
+            appOwnedContainer: container, runningIdentity: writerIdentity, session: writerSession,
+            makeID: { Self.memory }
+        )
+        let capability = MemoryV1InstalledCapability(
+            authority: writer, session: writerSession, trustedIdentity: pin
+        )
+        let written = try await capability.perform(
+            .exercise(expected: pin, key: Self.key, allowReplay: false, encoding: .inferAliasDeprecated)
+        )
+        #expect(try await container.count() == 1)
+        let row = try #require(try await container.fetch(id: written.original.originalMemoryID))
+        #expect(row.provenance == "infer.write")
+        #expect(row.tags.first == "infer-write")
+        #expect(row.visibility == VisibilityClass.private.rawValue)
+        #expect(row.materializedPath == nil)
+
+        let reopened = try SwiftDataContainer.createOnDisk(at: url)
+        let readerSession = Self.session(.existingReadOnly)
+        let readerIdentity = MemoryV1InstalledIdentity(pin: pin, launchID: Self.nextLaunch)
+        let reader = try MemoryV1SwiftDataAuthority(
+            appOwnedContainer: reopened, runningIdentity: readerIdentity, session: readerSession
+        )
+        let readerCapability = MemoryV1InstalledCapability(
+            authority: reader, session: readerSession, trustedIdentity: pin
+        )
+        let verified = try await readerCapability.perform(
+            .verifyExisting(original: written.original, previousLaunchID: Self.launch)
+        )
+        #expect(verified.original == written.original)
+        let reread = try #require(try await reopened.fetch(id: written.original.originalMemoryID))
+        #expect(reread.provenance == "infer.write")
+        #expect(reread.tags.first == "infer-write")
+        #expect(reread.materializedPath == nil)
+    }
+
+    /// Historical request bytes without `encoding` still decode as the capability-check contract.
+    @Test func missingEncodingDefaultsToCapabilityCheck() throws {
+        let legacy = InvalidRequest(
+            version: 1, operation: .exercise, expected: try Self.pin(), idempotencyKey: Self.key,
+            original: nil, previousLaunchID: nil, allowReplay: false
+        )
+        let decoded = try JSONDecoder().decode(
+            MemoryV1InstalledRequest.self, from: JSONEncoder().encode(legacy)
+        )
+        #expect(decoded.encoding == .capabilityCheck)
+        try decoded.validate()
     }
 
     /// An ephemeral memory-chain-style authority cannot be promoted into this native installed
@@ -331,7 +396,12 @@ struct MemoryV1InstalledCapabilityTests {
         }
 
         /// Counts mutation attempts; deliberately offers a different replay ID for one negative case.
-        func retainSynthetic(key: UUID, session: MemoryV1InstalledSession) -> MemoryV1InstalledReceipt {
+        func retainSynthetic(
+            key: UUID,
+            session: MemoryV1InstalledSession,
+            encoding: MemoryV1InstalledEncoding
+        ) -> MemoryV1InstalledReceipt {
+            _ = encoding
             counts.retains += 1
             return counts.retains > 1 ? (replay ?? original) : original
         }

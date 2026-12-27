@@ -7,7 +7,7 @@ Status: ✅ shipped · 🚧 partial · 📐 specified, not built. Never report a
 
 | # | Pillar | What exists | What is missing | Status |
 |---|--------|-------------|-----------------|--------|
-| 1 | **Memory (Anima)** | `memory.store` and `memory.recall`, durable local capture, Markdown and Qdrant projections | Real embeddings, graph serving, cross-device replication, installed Memory v1 acceptance | 🚧 |
+| 1 | **Memory (Anima)** | `memory.store` / `memory.recall`, durable local capture, Markdown and Qdrant projections, local Memory v1 installed acceptance, egress policy + fanout-disabled + `infer.write` encoding receipts | Real embeddings, graph serving, live CloudKit / cross-device replica activation, knowledge-sync invoke | 🚧 |
 | 2 | **MCP host** | `AndromedaMCPHub` runs shared upstream servers over Unix sockets through `andromeda-mcp-shim` | Moving every client off per-terminal servers | 🚧 |
 | 3 | **Skills** | `SkillRegistry` scans and reports on skill folders | Invoking skills | 🚧 |
 | 4 | **LLM proxy** | Anthropic prompt-cache proxy, see [Autocache](../Documentation/Architecture/AUTOCACHE-SWIFT.md) | Multi-provider routing, `write.too` | 🚧 |
