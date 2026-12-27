@@ -118,6 +118,11 @@ public struct MemoryV1InstalledRequest: Codable, Sendable {
     /// Exercise-only write encoding. Existing-read ignores this and trusts the durable row.
     public let encoding: MemoryV1InstalledEncoding
 
+    /// Explicit keys — custom Codable does not synthesize `CodingKeys`.
+    private enum CodingKeys: String, CodingKey {
+        case version, operation, expected, idempotencyKey, original, previousLaunchID, allowReplay, encoding
+    }
+
     /// Exercise admits one synthetic private write and, only if requested, one same-key replay.
     public static func exercise(
         expected: MemoryV1InstalledPin,
