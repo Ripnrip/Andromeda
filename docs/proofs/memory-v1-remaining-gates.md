@@ -3,7 +3,7 @@
 **Status (2026-12-27): source policy and composition closed for the three post-acceptance gates.**
 Live CloudKit account push, cross-device replica survival, and multi-host durability remain **separately gated** and are not claimed here.
 
-Companion proofs: [installed acceptance](memory-v1-acceptance.md) (local single-host **PASSED** 2026-12-17) · [testing runbook](memory-v1-testing-pass.md).
+Companion proofs: [installed acceptance](memory-v1-acceptance.md) (local single-host **PASSED** 2026-12-17) · [testing runbook](memory-v1-testing-pass.md) · [curtain demo](memory-curtain-demo.md).
 
 ## Gate matrix
 
