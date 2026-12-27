@@ -242,15 +242,30 @@ jobs:
           args=(--skip HUDRecallE2ESnapshotTests --skip ProjectionEndToEndTests --skip QdrantProjectionTests --skip HUDViewSnapshotTests --skip HUDComponentSnapshotTests --skip HUDComponentsSnapshotTests --skip HUDResultsViewSnapshotTests --skip HUDChainHealthViewSnapshotTests --skip HUDIdentifierTests --skip HUDModelAppControlTests)
           swift test "${args[@]}"
 
-      # The main-actor monopolists — hosted-AX walks + AppKit snapshot rendering —
-      # hold the main thread for tens of seconds on hosted runners (the identifier
-      # walk alone ran 43.5s in 37174849882). They get a serial step of their own so
-      # they can never co-run with the ceiling-bound unit tests above. That includes
-      # HUDModelAppControlTests: its ImageRenderer screenshot is a synchronous
-      # main-actor AppKit render (~7s solo, 13s+ co-run; run 38562796680) and the
-      # suite is @MainActor end to end — it starved the project.state 15s watchdog
-      # from a parallel lane. Type-name filters OR together; verified: exactly
-      # these 7 suites / 52 tests selected.
+      # HUD identifier AX walks must not share a process with AppKit snapshot
+      # rendering. Under co-run, a single AXUIElementCopyAttributeValue can block
+      # for the full hang ceiling with zero visited nodes (PR #130 / run 52056332488:
+      # `attempts 1, visited 0`). Run the identifier suite alone first.
+      - name: Test (root package, HUD identifier AX walks)
+        if: steps.scope.outputs.run_root == 'true' && steps.snapshots.outputs.record != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          out=$(swift test --filter HUDIdentifierTests 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$out"
+          if [ "$status" -ne 0 ]; then
+            echo "HUD identifier AX walks failed (exit ${status})"
+            exit "$status"
+          fi
+          printf '%s\n' "$out" | grep -q 'in 1 suite' || { echo 'HUD identifier selection shrank — expected 1 suite; update the filter above'; exit 1; }
+
+      # Remaining main-actor monopolists — AppKit snapshot rendering + App Control
+      # bridges. They get a serial step so they never co-run with the ceiling-bound
+      # unit tests above. HUDIdentifierTests is deliberately excluded (prior step).
+      # Type-name filters OR together; verified: exactly these 6 suites selected.
       - name: Test (root package, main-actor heavy suites)
         if: steps.scope.outputs.run_root == 'true' && steps.snapshots.outputs.record != 'true'
         shell: bash
@@ -260,7 +275,7 @@ jobs:
           # `swift test` otherwise exits before printf, and the job log shows
           # only "exit code 1" (PR #108 run 45119191430).
           set +e
-          out=$(swift test --filter HUDIdentifierTests --filter HUDViewSnapshotTests --filter HUDComponentSnapshotTests --filter HUDComponentsSnapshotTests --filter HUDResultsViewSnapshotTests --filter HUDChainHealthViewSnapshotTests --filter HUDModelAppControlTests 2>&1)
+          out=$(swift test --filter HUDViewSnapshotTests --filter HUDComponentSnapshotTests --filter HUDComponentsSnapshotTests --filter HUDResultsViewSnapshotTests --filter HUDChainHealthViewSnapshotTests --filter HUDModelAppControlTests 2>&1)
           status=$?
           set -e
           printf '%s\n' "$out"
@@ -270,7 +285,7 @@ jobs:
           fi
           # Fake-green guard: a renamed suite would empty this filter set and pass
           # with 0 tests — fail loudly instead. (grep, not rg — runners may lack rg.)
-          printf '%s\n' "$out" | grep -q 'in 7 suites' || { echo 'heavy-suite selection shrank — expected 7 suites; update the filters above'; exit 1; }
+          printf '%s\n' "$out" | grep -q 'in 6 suites' || { echo 'heavy-suite selection shrank — expected 6 suites; update the filters above'; exit 1; }
 
       # Compile gate BEFORE the tolerant record steps. Record mode fails the
       # test runs on purpose (continue-on-error below), which also swallows

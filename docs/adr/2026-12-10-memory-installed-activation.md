@@ -1,7 +1,7 @@
 # ADR: installed memory store identity, build attestation, and authenticated transport
 
 Date: 2026-12-10
-Status: implemented in source; live installed acceptance still requires macOS execution on a signed app bundle
+Status: implemented in source; local single-host installed acceptance PASSED 2026-12-17; egress policy / fanout-disabled / infer.write encoding source-closed 2026-12-27; live CloudKit replica activation remains separately gated
 
 ## Context
 
