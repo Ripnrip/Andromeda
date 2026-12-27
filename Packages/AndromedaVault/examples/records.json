@@ -1,0 +1,20 @@
+[
+  {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "project": "sample",
+    "visibility": "public",
+    "narrative": "Choose a reversible prototype before implementation.",
+    "provenance": "synthetic-session-1",
+    "relationships": [
+      "22222222-2222-4222-8222-222222222222"
+    ]
+  },
+  {
+    "id": "22222222-2222-4222-8222-222222222222",
+    "project": "sample",
+    "visibility": "public",
+    "narrative": "Prototype reviewed; next step is a second layout.",
+    "provenance": "synthetic-session-2",
+    "relationships": []
+  }
+]
