@@ -96,6 +96,17 @@ public struct MemoryV1InstalledReceipt: Codable, Equatable, Sendable {
 /// Only these two bounded operations are exposed; existing-read has no write/replay options.
 public enum MemoryV1InstalledOperation: String, Codable, Sendable { case exercise, verifyExisting }
 
+/// Existing-field write encoding for synthetic installed exercises (provenance + tags only).
+///
+/// No SwiftData property is added. Missing wire `encoding` decodes as `.capabilityCheck`
+/// so historical request bytes remain valid.
+public enum MemoryV1InstalledEncoding: String, Codable, Sendable, Equatable, CaseIterable {
+    /// Default installed check: provenance `memory.store/installed-check-v1`.
+    case capabilityCheck
+    /// Deprecated alias parity: provenance `infer.write` and tag `infer-write`.
+    case inferAliasDeprecated
+}
+
 public struct MemoryV1InstalledRequest: Codable, Sendable {
     public let version: Int
     public let operation: MemoryV1InstalledOperation
@@ -104,18 +115,30 @@ public struct MemoryV1InstalledRequest: Codable, Sendable {
     public let original: MemoryV1InstalledReceipt?
     public let previousLaunchID: UUID?
     public let allowReplay: Bool
+    /// Exercise-only write encoding. Existing-read ignores this and trusts the durable row.
+    public let encoding: MemoryV1InstalledEncoding
+
+    /// Explicit keys — custom Codable does not synthesize `CodingKeys`.
+    private enum CodingKeys: String, CodingKey {
+        case version, operation, expected, idempotencyKey, original, previousLaunchID, allowReplay, encoding
+    }
 
     /// Exercise admits one synthetic private write and, only if requested, one same-key replay.
-    public static func exercise(expected: MemoryV1InstalledPin, key: UUID, allowReplay: Bool = false) -> Self {
+    public static func exercise(
+        expected: MemoryV1InstalledPin,
+        key: UUID,
+        allowReplay: Bool = false,
+        encoding: MemoryV1InstalledEncoding = .capabilityCheck
+    ) -> Self {
         Self(version: 1, operation: .exercise, expected: expected, idempotencyKey: key,
-             original: nil, previousLaunchID: nil, allowReplay: allowReplay)
+             original: nil, previousLaunchID: nil, allowReplay: allowReplay, encoding: encoding)
     }
 
     /// Existing-read requires the immutable original receipt and a distinct observed app launch.
     public static func verifyExisting(original: MemoryV1InstalledReceipt, previousLaunchID: UUID) -> Self {
         Self(version: 1, operation: .verifyExisting, expected: original.originalPin,
              idempotencyKey: original.idempotencyKey, original: original,
-             previousLaunchID: previousLaunchID, allowReplay: false)
+             previousLaunchID: previousLaunchID, allowReplay: false, encoding: .capabilityCheck)
     }
 
     /// Rejects unknown versions and ambiguous operation combinations before authority access.
@@ -132,6 +155,53 @@ public struct MemoryV1InstalledRequest: Codable, Sendable {
                 throw MemoryV1InstalledFailure.invalidRequest
             }
         }
+    }
+
+    /// Missing `encoding` defaults to the historical capability-check contract.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        operation = try values.decode(MemoryV1InstalledOperation.self, forKey: .operation)
+        expected = try values.decode(MemoryV1InstalledPin.self, forKey: .expected)
+        idempotencyKey = try values.decode(UUID.self, forKey: .idempotencyKey)
+        original = try values.decodeIfPresent(MemoryV1InstalledReceipt.self, forKey: .original)
+        previousLaunchID = try values.decodeIfPresent(UUID.self, forKey: .previousLaunchID)
+        allowReplay = try values.decode(Bool.self, forKey: .allowReplay)
+        encoding = try values.decodeIfPresent(MemoryV1InstalledEncoding.self, forKey: .encoding) ?? .capabilityCheck
+    }
+
+    /// Emits every field, including encoding, so new clients round-trip explicitly.
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(version, forKey: .version)
+        try values.encode(operation, forKey: .operation)
+        try values.encode(expected, forKey: .expected)
+        try values.encode(idempotencyKey, forKey: .idempotencyKey)
+        try values.encodeIfPresent(original, forKey: .original)
+        try values.encodeIfPresent(previousLaunchID, forKey: .previousLaunchID)
+        try values.encode(allowReplay, forKey: .allowReplay)
+        try values.encode(encoding, forKey: .encoding)
+    }
+
+    /// Memberwise construction for factories and fixtures.
+    public init(
+        version: Int,
+        operation: MemoryV1InstalledOperation,
+        expected: MemoryV1InstalledPin,
+        idempotencyKey: UUID,
+        original: MemoryV1InstalledReceipt?,
+        previousLaunchID: UUID?,
+        allowReplay: Bool,
+        encoding: MemoryV1InstalledEncoding
+    ) {
+        self.version = version
+        self.operation = operation
+        self.expected = expected
+        self.idempotencyKey = idempotencyKey
+        self.original = original
+        self.previousLaunchID = previousLaunchID
+        self.allowReplay = allowReplay
+        self.encoding = encoding
     }
 }
 
@@ -154,7 +224,12 @@ public protocol MemoryV1InstalledAuthority: Sendable {
     /// Observes the actual app-owned build, store and launch without opening another authority.
     func identity(session: MemoryV1InstalledSession) async throws -> MemoryV1InstalledIdentity
     /// Accepts at most one same-key synthetic private record and returns its durable original ID.
-    func retainSynthetic(key: UUID, session: MemoryV1InstalledSession) async throws -> MemoryV1InstalledReceipt
+    /// `encoding` selects existing-field provenance/tags; it never opens a second store or fanout.
+    func retainSynthetic(
+        key: UUID,
+        session: MemoryV1InstalledSession,
+        encoding: MemoryV1InstalledEncoding
+    ) async throws -> MemoryV1InstalledReceipt
     /// Reads the original ID only; implementations must never repair or re-store on a miss.
     func containsOriginal(_ receipt: MemoryV1InstalledReceipt, session: MemoryV1InstalledSession) async throws -> Bool
 }
@@ -244,7 +319,9 @@ public actor MemoryV1InstalledCapability: MemoryV1InstalledClient {
         var replayVerified = false
         switch request.operation {
         case .exercise:
-            original = try await authority.retainSynthetic(key: request.idempotencyKey, session: session)
+            original = try await authority.retainSynthetic(
+                key: request.idempotencyKey, session: session, encoding: request.encoding
+            )
             try validate(original, key: request.idempotencyKey)
             // Do not check cancellation after commit merely to negate an accepted write. A later
             // read/replay can still fail or be cancelled; the durable original remains recoverable.
@@ -253,7 +330,9 @@ public actor MemoryV1InstalledCapability: MemoryV1InstalledClient {
             }
             if request.allowReplay {
                 try checkAdmission()
-                let replay = try await authority.retainSynthetic(key: request.idempotencyKey, session: session)
+                let replay = try await authority.retainSynthetic(
+                    key: request.idempotencyKey, session: session, encoding: request.encoding
+                )
                 guard replay == original else { throw MemoryV1InstalledFailure.receiptMismatch }
                 replayVerified = true
             }
@@ -333,11 +412,17 @@ public actor MemoryV1SwiftDataAuthority: MemoryV1InstalledAuthority {
 
     /// Stores one deterministic synthetic private narrative, or reads its immutable prior winner.
     /// Receipt fields live in the same existing episodic row as its memory ID, not a sidecar ack.
-    public func retainSynthetic(key: UUID, session: MemoryV1InstalledSession) async throws -> MemoryV1InstalledReceipt {
+    /// Encoding selects provenance/tags only; capture never projects, syncs, or fans out.
+    public func retainSynthetic(
+        key: UUID,
+        session: MemoryV1InstalledSession,
+        encoding: MemoryV1InstalledEncoding
+    ) async throws -> MemoryV1InstalledReceipt {
         try authorize(session, writing: true)
         try Task.checkCancellation()
         let narrative = Self.narrative(key)
         let hash = CaptureService.contentHash(for: narrative)
+        let write = try Self.writeFields(encoding: encoding)
         // Reads before storeMemory have not committed anything. A failed fetch is storageUnavailable,
         // not ambiguousWrite. Cancellation and an already-classified failure pass through.
         let prior: AnimaEpisodicRecordSnapshot?
@@ -367,8 +452,8 @@ public actor MemoryV1SwiftDataAuthority: MemoryV1InstalledAuthority {
         do {
             try await capture.storeMemory(
                 narrative: narrative, project: Self.scope, agent: Self.scope,
-                provenance: Self.provenance, visibility: VisibilityClass.private.rawValue,
-                tags: tags(key, originalLaunchID: running.launchID), id: freshID
+                provenance: write.provenance, visibility: VisibilityClass.private.rawValue,
+                tags: tags(key, originalLaunchID: running.launchID, encoding: encoding), id: freshID
             )
         } catch CaptureServiceError.storage(.duplicateContentHash) {
             // A competing same-key admission may have won. Only read/validate that winner.
@@ -414,28 +499,64 @@ public actor MemoryV1SwiftDataAuthority: MemoryV1InstalledAuthority {
 
     /// Validates the complete durable synthetic contract before exposing a receipt.
     private func receipt(for row: AnimaEpisodicRecordSnapshot, key: UUID) throws -> MemoryV1InstalledReceipt {
-        guard row.tags.count == 6, let launchTag = row.tags.last, launchTag.hasPrefix("launch:"),
+        let encoding = try Self.encoding(for: row)
+        // Launch continuity lives in the last tag for both encodings; infer-alias prepends `infer-write`.
+        guard let launchTag = row.tags.last, launchTag.hasPrefix("launch:"),
               let originalLaunchID = UUID(uuidString: String(launchTag.dropFirst(7))) else {
             throw MemoryV1InstalledFailure.receiptMismatch
         }
+        let write = try Self.writeFields(encoding: encoding)
         guard row.narrative == Self.narrative(key), row.contentHash == CaptureService.contentHash(for: row.narrative),
-              row.project == Self.scope, row.agent == Self.scope, row.provenance == Self.provenance,
-              row.visibility == VisibilityClass.private.rawValue, row.tags == tags(key, originalLaunchID: originalLaunchID),
+              row.project == Self.scope, row.agent == Self.scope, row.provenance == write.provenance,
+              row.visibility == VisibilityClass.private.rawValue,
+              row.tags == tags(key, originalLaunchID: originalLaunchID, encoding: encoding),
               row.materializedPath == nil else { throw MemoryV1InstalledFailure.receiptMismatch }
         return MemoryV1InstalledReceipt(originalMemoryID: row.id, idempotencyKey: key, originalPin: running.pin,
                                         originalLaunchID: originalLaunchID)
     }
 
     private static let scope = "memory-capability-check"
-    private static let provenance = "memory.store/installed-check-v1"
+    private static let capabilityCheckProvenance = "memory.store/installed-check-v1"
+
+    /// Existing-field provenance/tag prefixes for each installed encoding.
+    private static func writeFields(encoding: MemoryV1InstalledEncoding) throws -> (provenance: String, kindTags: [String]) {
+        switch encoding {
+        case .capabilityCheck:
+            return (capabilityCheckProvenance, [])
+        case .inferAliasDeprecated:
+            guard let semantics = MemoryClientWriteSemantics(capabilityID: MemoryCompatibilityAlias.inferWrite.rawValue),
+                  semantics.kind == .inferAliasDeprecated else {
+                throw MemoryV1InstalledFailure.invalidRequest
+            }
+            return (semantics.provenance, semantics.tags)
+        }
+    }
+
+    /// Infers encoding from durable provenance; unknown provenance fails closed.
+    private static func encoding(for row: AnimaEpisodicRecordSnapshot) throws -> MemoryV1InstalledEncoding {
+        if row.provenance == capabilityCheckProvenance { return .capabilityCheck }
+        if row.provenance == MemoryCompatibilityAlias.inferWrite.rawValue,
+           row.tags.first == "infer-write" {
+            return .inferAliasDeprecated
+        }
+        throw MemoryV1InstalledFailure.receiptMismatch
+    }
 
     /// Uses only a synthetic UUID; no user text or discovered operational information enters this row.
     private static func narrative(_ key: UUID) -> String { "Synthetic private memory capability check \(key.uuidString)." }
 
     /// Versioned existing-field encoding is explicit in the ADR; it never changes the model schema.
-    private func tags(_ key: UUID, originalLaunchID: UUID) -> [String] {
-        ["memory-capability-check-v1", "key:\(key.uuidString)", "store:\(running.pin.storeID.uuidString)",
-         "binary:\(running.pin.build.binarySHA256)", "revision:\(running.pin.build.revision)",
-         "launch:\(originalLaunchID.uuidString)"]
+    private func tags(_ key: UUID, originalLaunchID: UUID, encoding: MemoryV1InstalledEncoding) -> [String] {
+        let continuity = [
+            "memory-capability-check-v1", "key:\(key.uuidString)", "store:\(running.pin.storeID.uuidString)",
+            "binary:\(running.pin.build.binarySHA256)", "revision:\(running.pin.build.revision)",
+            "launch:\(originalLaunchID.uuidString)",
+        ]
+        switch encoding {
+        case .capabilityCheck:
+            return continuity
+        case .inferAliasDeprecated:
+            return ["infer-write"] + continuity
+        }
     }
 }

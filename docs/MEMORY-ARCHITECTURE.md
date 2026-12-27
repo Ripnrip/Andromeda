@@ -51,9 +51,10 @@ A missing or unknown value is treated as `private`.
   Markdown and Qdrant projections, the retry queue.
 - **Partial:** semantic recall, because Qdrant uses hash-based embeddings today; graph
   serving; the installed-app acceptance pass, which is documented in
-  [Memory v1 acceptance](proofs/memory-v1-acceptance.md) and its
+  [Memory v1 acceptance](proofs/memory-v1-acceptance.md),
+  [remaining gates](proofs/memory-v1-remaining-gates.md), and their
   [runbook](proofs/memory-v1-testing-pass.md).
-- **Not built:** cross-device replication, vision memory, and reflection beyond nightly
+- **Not built:** live CloudKit / cross-device replica activation, knowledge-sync invoke, vision memory, and reflection beyond nightly (egress policy + fanout-disabled + `infer.write` encoding are source-closed — see [proofs/memory-v1-remaining-gates.md](proofs/memory-v1-remaining-gates.md))
   consolidation.
 
 Field-level schemas are in [Data contracts](DATA-CONTRACTS.md). The reasons behind the design
