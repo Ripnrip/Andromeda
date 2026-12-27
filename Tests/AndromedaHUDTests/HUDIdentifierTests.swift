@@ -16,7 +16,11 @@ import Testing
 /// process: SwiftUI materializes hosted accessibility elements only when a
 /// real AX client asks, so the walk queries the AX server from a background
 /// thread while the main runloop pumps.
-@Suite("Andromeda HUD Identifiers")
+///
+/// Serialized: each test owns a titled window and an AX client walk against
+/// this process. Parallel walks share one AX server and can deadlock a single
+/// attribute copy for the full hang ceiling (`attempts 1, visited 0`).
+@Suite("Andromeda HUD Identifiers", .serialized)
 @MainActor
 struct HUDIdentifierTests {
     // MARK: - AX tree walk
@@ -106,6 +110,10 @@ struct HUDIdentifierTests {
 
     /// Hang guard only: a healthy walk returns as soon as the HUD appears.
     private static let walkCeiling: TimeInterval = 60
+    /// Per-message AX IPC budget. Without this, a contended AX server can block
+    /// one `AXUIElementCopyAttributeValue` for the entire ceiling with zero
+    /// visited nodes and no retry (`attempts 1, visited 0` on CI).
+    private static let axMessageTimeout: Float = 1.5
 
     private func identifiers<Content: View>(in view: Content, frame: CGSize) -> Set<String> {
         // SwiftUI's AX bridge needs a live NSApplication to materialize
@@ -147,15 +155,19 @@ struct HUDIdentifierTests {
         // queries for seconds (each has its own system timeout), and a walk
         // that starts before SwiftUI attaches its elements completes with none.
         // So repeat until the glass appears, and only give up at the ceiling.
+        // Bound each AX message so a hung copy cannot consume the whole ceiling.
         let store = OSAllocatedUnfairLock(initialState: WalkProgress())
         let semaphore = DispatchSemaphore(value: 0)
         let started = Date()
+        let messageTimeout = Self.axMessageTimeout
         DispatchQueue.global(qos: .userInitiated).async {
             let isCancelled: @Sendable () -> Bool = { store.withLock { $0.isCancelled } }
             while !isCancelled() {
                 store.withLock { $0.attempts += 1 }
+                let appElement = AXUIElementCreateApplication(getpid())
+                AXUIElementSetMessagingTimeout(appElement, messageTimeout)
                 var walk = AccessibilityWalk(isCancelled: isCancelled)
-                walk.visit(AXUIElementCreateApplication(getpid()))
+                walk.visit(appElement)
                 let (found, visitedCount, dump) = (walk.identifiers, walk.visitedCount, walk.debugDump)
                 store.withLock {
                     $0.identifiers = found
