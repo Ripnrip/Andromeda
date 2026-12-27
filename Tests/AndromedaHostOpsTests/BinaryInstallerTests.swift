@@ -1125,6 +1125,30 @@ struct BinaryInstallerTests {
         )
         #expect(competingUnsupportedRpath.isEmpty)
 
+        // Xcode 27.2 release builds also declare the toolchain's own runtime
+        // directory. It does not block the verified system load...
+        let toolchainRpath = BinaryInstaller.RpathEntry(path: Self.toolchainSwiftRpath)
+        let xcodeReleaseShape = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: swiftRpath + [BinaryInstaller.RpathEntry(path: "@loader_path"), toolchainRpath],
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { _ in false },
+            systemLibraryAvailable: { $0 == "/usr/lib/swift/libswiftCompatibilitySpan.dylib" }
+        )
+        #expect(xcodeReleaseShape.map(\.installName) == ["@rpath/libswiftCompatibilitySpan.dylib"])
+
+        // ...but it never stands in for `/usr/lib/swift` itself.
+        let toolchainOnly = BinaryInstaller.systemSwiftRuntimeLoads(
+            in: libs,
+            rpaths: [toolchainRpath],
+            ownName: "andromeda",
+            sourceDirectory: URL(fileURLWithPath: "/tmp/build"),
+            fileExists: { _ in false },
+            systemLibraryAvailable: { _ in true }
+        )
+        #expect(toolchainOnly.isEmpty)
+
         // Adjacent `@loader_path` alongside `/usr/lib/swift` is allowed when no
         // local file of the same name shadows `/usr/lib/swift`.
         let adjacentPlusSwiftRpath = BinaryInstaller.systemSwiftRuntimeLoads(
@@ -1155,9 +1179,40 @@ struct BinaryInstallerTests {
         #expect(!BinaryInstaller.isSystemSwiftRuntimeRpath("/usr/local/lib/swift"))
     }
 
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/clang")
-        && BinaryInstaller.isSystemLibraryAvailable("/usr/lib/swift/libswiftCore.dylib")))
-    func systemSwiftRpathLoadNormalizesToSystemPathAndLaunchesCleanly() async throws {
+    /// The build-machine runtime path Xcode 27.2 stamps into release executables.
+    private static let toolchainSwiftRpath =
+        "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-6.2/macosx"
+
+    @Test func toolchainSwiftRuntimeRpathMatchesOnlyVersionedToolchainDirectories() {
+        #expect(BinaryInstaller.isToolchainSwiftRuntimeRpath(Self.toolchainSwiftRpath))
+        #expect(BinaryInstaller.isToolchainSwiftRuntimeRpath(Self.toolchainSwiftRpath + "/"))
+
+        let rejected = [
+            "/usr/lib/swift",
+            "/opt/vendor/lib/swift-6.2/macosx",
+            "/opt/Custom.xctoolchain/usr/lib/swift/macosx",
+            "/opt/Custom.xctoolchain/usr/lib/swift-6/macosx",
+            "/opt/Custom.xctoolchain/usr/lib/swift-6.x/macosx",
+            "/opt/Custom.xctoolchain/usr/lib/swift-6.2/iphoneos",
+            "/opt/Custom.xctoolchain/usr/lib/swift-6.2/macosx/extra",
+            "/opt/../Custom.xctoolchain/usr/lib/swift-6.2/macosx",
+            "@loader_path/Custom.xctoolchain/usr/lib/swift-6.2/macosx",
+            "Custom.xctoolchain/usr/lib/swift-6.2/macosx",
+        ]
+        for path in rejected {
+            #expect(!BinaryInstaller.isToolchainSwiftRuntimeRpath(path), "\(path)")
+        }
+    }
+
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/clang")
+            && BinaryInstaller.isSystemLibraryAvailable("/usr/lib/swift/libswiftCore.dylib")),
+        arguments: [
+            ["/usr/lib/swift"],
+            ["/usr/lib/swift", "@loader_path", BinaryInstallerTests.toolchainSwiftRpath],
+        ]
+    )
+    func systemSwiftRpathLoadNormalizesToSystemPathAndLaunchesCleanly(declaredRpaths: [String]) async throws {
         let root = makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         let sourceDir = root.appendingPathComponent("src")
@@ -1186,8 +1241,7 @@ struct BinaryInstallerTests {
         let link = try await clang.execute([
             "/usr/bin/clang", "-o", source.path, mainC.path, stubDylib.path,
             "-Wl,-headerpad_max_install_names",
-            "-Wl,-rpath,/usr/lib/swift",
-        ])
+        ] + declaredRpaths.map { "-Wl,-rpath,\($0)" })
         #expect(link.success)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.path)
 
@@ -1213,6 +1267,7 @@ struct BinaryInstallerTests {
 
         let installedRpaths = try await rpaths(ofBinaryAt: destination.path)
         #expect(!installedRpaths.contains(where: BinaryInstaller.isSystemSwiftRuntimeRpath))
+        #expect(!installedRpaths.contains(where: BinaryInstaller.isToolchainSwiftRuntimeRpath))
 
         let sourceStillRaw = try await clang.execute(["/usr/bin/otool", "-L", source.path])
         #expect(BinaryInstaller.parseOtoolL(sourceStillRaw.output).contains {
