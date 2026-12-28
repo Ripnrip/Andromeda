@@ -1,0 +1,9 @@
+{
+  "id": "andromeda-vault",
+  "name": "Andromeda Vault",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Browse generated knowledge and capture human notes locally.",
+  "author": "Andromeda",
+  "isDesktopOnly": false
+}
