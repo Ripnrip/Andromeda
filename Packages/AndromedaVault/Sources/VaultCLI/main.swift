@@ -5,6 +5,10 @@ import AndromedaVault
 @main struct VaultCLI {
     static func main() throws {
         let args = Array(CommandLine.arguments.dropFirst())
+        if args.count == 4, args[0] == "handoff", args[3] == "--local-private" {
+            print(try EvidenceHandoff.render(project: args[1], from: URL(fileURLWithPath: args[2])))
+            return
+        }
         if args.count == 6, args[0] == "ingest", args[5] == "--local-private" {
             let source = URL(fileURLWithPath: args[1])
             let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize
