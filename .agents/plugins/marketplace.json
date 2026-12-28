@@ -1,0 +1,20 @@
+{
+  "name": "andromeda",
+  "interface": {
+    "displayName": "Andromeda"
+  },
+  "plugins": [
+    {
+      "name": "andromeda-vault",
+      "source": {
+        "source": "local",
+        "path": "./Packages/AndromedaVault"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
