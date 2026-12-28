@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "andromeda-vault",
+  "version": "0.1.0",
+  "description": "Review and resume project knowledge using local vault workflows and explicit evidence handoffs.",
+  "author": {
+    "name": "Andromeda"
+  },
+  "repository": "https://github.com/Ripnrip/Andromeda",
+  "keywords": [
+    "memory",
+    "obsidian",
+    "handoff"
+  ]
+}
