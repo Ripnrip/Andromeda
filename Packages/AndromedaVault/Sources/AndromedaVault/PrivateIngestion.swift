@@ -48,16 +48,20 @@ public struct PrivateIngestion: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var ledger: [String: Record] = [:]
+        var totalBytes = 0
         // Length-prefix each component to avoid ambiguous concatenation.
         func key(_ r: Record) -> String {
             [r.project, r.conversationID, r.nodeID].map { "\($0.utf8.count):\($0)" }.joined()
         }
-        for url in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) {
+        for url in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) {
             guard url.pathExtension == "json" else { continue }
-            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true,
+                  let size = info.fileSize, size >= 0, size <= 64 * 1024 * 1024,
+                  totalBytes <= 256 * 1024 * 1024 - size else {
                 throw PrivateIngestionError.unsafeDirectory
             }
+            totalBytes += size
             let record = try JSONDecoder().decode(Record.self, from: Data(contentsOf: url))
             guard record.visibility == "private", ledger.updateValue(record, forKey: key(record)) == nil else {
                 throw PrivateIngestionError.sourceConflict
@@ -80,8 +84,14 @@ public struct PrivateIngestion: Sendable {
                 pending.append(record)
             }
         }
-        for record in pending {
-            let data = try encoder.encode(record)
+        let encoded = try pending.map { try encoder.encode($0) }
+        for data in encoded {
+            guard data.count <= 64 * 1024 * 1024, totalBytes <= 256 * 1024 * 1024 - data.count else {
+                throw PrivateIngestionError.unsafeDirectory
+            }
+            totalBytes += data.count
+        }
+        for data in encoded {
             let url = directory.appendingPathComponent(UUID().uuidString.lowercased() + ".json")
             // Create with restrictive permissions where supported. Never overwrite.
             guard !fm.fileExists(atPath: url.path),
