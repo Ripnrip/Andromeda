@@ -59,6 +59,10 @@ Old wire consumers must explicitly support version 1 and omitted local metadata 
 
 There is intentionally no cleanup executor in this change. If a later owner authorizes migration, it must first define a bounded read-only inventory and protected backup/retention plan, classify existing replica fields, approve an exact transformation and identity/conflict policy, document recovery without revoking local canonical data, and obtain the required explicit authorization before changing remote state. A later ADR and independently verified migration receipt must name which legacy states can then advance to version 1. Until that evidence exists, populated legacy exports remain blocked. No remote enumeration or cleanup is performed as part of this decision.
 
+### SwiftData's automatic sync stays off (2026-12-28)
+
+`CloudKitSyncEngine` is the only permitted export path. SwiftData infers a CloudKit container from the host app's entitlements unless told otherwise, which would mirror every local row without the policy above. `SwiftDataContainer` therefore passes `cloudKitDatabase: .none` in every configuration, and the `swiftdata-implicit-cloudkit` lint rule enforces it. This must hold before any build carries an iCloud entitlement.
+
 ### Bounded source policy
 
 One attempt snapshots at most 1,000 local records; reading one extra row detects overflow and throws `exportLimitExceeded` before any transport. Each record has at most 128 tags and 262,144 total UTF-8 bytes across all policy text fields. Oversized input is blocked, not silently truncated or represented as a completed export. There is no paging/continuation claim for larger stores.

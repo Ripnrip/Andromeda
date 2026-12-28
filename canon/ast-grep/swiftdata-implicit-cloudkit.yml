@@ -1,0 +1,19 @@
+# Canon law: SwiftData never syncs on its own. Left to its default, a
+# ModelConfiguration infers a CloudKit container from the host app's
+# entitlements and mirrors the whole store, private rows included, around
+# VisibilityFilter. Unit tests can't catch this: a test host has no iCloud
+# entitlement, so the unsafe default looks identical to `.none` there.
+id: swiftdata-implicit-cloudkit
+language: swift
+severity: error
+message: 'SwiftData store without an explicit local-only choice; pass `cloudKitDatabase: .none` and hand ModelContainer that configuration.'
+rule:
+  any:
+    - all:
+        - pattern: 'ModelConfiguration($$$ARGS)'
+        - not:
+            regex: 'cloudKitDatabase:\s*\.none'
+    - all:
+        - pattern: 'ModelContainer($$$ARGS)'
+        - not:
+            regex: 'configurations:'

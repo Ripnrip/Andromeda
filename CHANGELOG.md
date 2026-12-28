@@ -2,6 +2,15 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-28 — Memory stays local before any iCloud work
+
+### Fixed
+- The memory store now opts out of SwiftData's automatic iCloud sync, so giving the app an iCloud entitlement can't upload private memories around the visibility filter.
+- Anima's placeholder sync client reports that sync is not available instead of reporting success.
+
+### Added
+- Canon lint rule `swiftdata-implicit-cloudkit` rejects any SwiftData store that doesn't opt out.
+
 ## 2026-12-27 — Memory v1 signed off on one Mac
 
 ### Fixed

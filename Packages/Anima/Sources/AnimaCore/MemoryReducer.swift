@@ -244,11 +244,9 @@ public struct DatabaseClient: Sendable {
 }
 
 extension SyncClient: DependencyKey {
+    /// No transport is wired yet, so this fails instead of reporting a sync that never happened.
     public static let liveValue = SyncClient(
-        sync: {
-            // Under normal circumstances, this would bridge to the live CloudKitSyncEngine
-            return Date()
-        }
+        sync: { throw SyncError.syncNotAvailable }
     )
     public static let testValue = SyncClient(
         sync: { Date() }

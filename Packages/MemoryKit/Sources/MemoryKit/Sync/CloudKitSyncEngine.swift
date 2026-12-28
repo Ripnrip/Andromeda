@@ -16,6 +16,8 @@ import OSLog
 // 🛡️ The local error taxonomy for our sync rituals
 public enum SyncError: Error, Sendable, LocalizedError, Equatable {
     case syncDisabled
+    /// No sync transport is wired into this build; nothing was sent or received.
+    case syncNotAvailable
     case networkDisconnected
     case wifiRequired
     case chargingRequired
@@ -32,7 +34,7 @@ public enum SyncError: Error, Sendable, LocalizedError, Equatable {
 
     public var isPrerequisiteFailure: Bool {
         switch self {
-        case .syncDisabled, .networkDisconnected, .wifiRequired, .chargingRequired, .batteryTooLow:
+        case .syncDisabled, .syncNotAvailable, .networkDisconnected, .wifiRequired, .chargingRequired, .batteryTooLow:
             return true
         default:
             return false
@@ -53,6 +55,8 @@ public enum SyncError: Error, Sendable, LocalizedError, Equatable {
         switch self {
         case .syncDisabled:
             return "🌙 Synchronization gates are closed by user command."
+        case .syncNotAvailable:
+            return "Sync is not available in this build. Memories stay on this device."
         case .networkDisconnected:
             return "🌩️ The device is stranded in complete offline darkness."
         case .wifiRequired:
