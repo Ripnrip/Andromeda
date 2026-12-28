@@ -3,6 +3,8 @@
 **Status (2026-12-27): source policy and composition closed for the three post-acceptance gates.**
 Live CloudKit account push, cross-device replica survival, and multi-host durability remain **separately gated** and are not claimed here.
 
+Since then (2026-12-28), a separate test app has uploaded made-up memories to CloudKit's development environment: see [Tools/MemorySyncProbe](../../Tools/MemorySyncProbe/README.md). The product app still has no iCloud entitlement and never calls the upload.
+
 Companion proofs: [installed acceptance](memory-v1-acceptance.md) (local single-host **PASSED** 2026-12-17, repeated and signed off for one Mac 2026-12-27) · [testing runbook](memory-v1-testing-pass.md).
 
 ## Gate matrix

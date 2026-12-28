@@ -1,0 +1,35 @@
+# Separate, test-only app: own bundle ID, own iCloud container, own empty store.
+# Never point this at the product app's bundle ID or container.
+# Generate with `xcodegen generate`; the team is passed at build time, never committed.
+name: MemorySyncProbe
+options:
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  MemoryKit:
+    path: ../../Packages/MemoryKit
+targets:
+  MemorySyncProbe:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: MemoryKit
+        product: MemoryKit
+    info:
+      path: Generated/Info.plist
+      properties:
+        LSUIElement: true
+    entitlements:
+      path: Generated/MemorySyncProbe.entitlements
+      properties:
+        com.apple.developer.icloud-services: [CloudKit]
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.com.binarybros.andromeda.synctest
+        com.apple.developer.icloud-container-environment: Development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.binarybros.andromeda.synctest
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
