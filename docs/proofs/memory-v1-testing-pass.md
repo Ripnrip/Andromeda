@@ -3,6 +3,8 @@
 > A plain-language guide to **how we started**, **what we built**, and **how to run the live macOS testing pass** from scratch.
 >
 > Formal fail-closed contract & evidence rules: [memory-v1-acceptance.md](memory-v1-acceptance.md) · Trust-chain ADR: [2026-12-10-memory-installed-activation.md](../adr/2026-12-10-memory-installed-activation.md)
+>
+> Short visual HUD demo (retain → quit → recall, curtain verbs only): [memory-curtain-demo.md](memory-curtain-demo.md)
 
 ---
 

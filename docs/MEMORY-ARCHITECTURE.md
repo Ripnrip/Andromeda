@@ -52,8 +52,9 @@ A missing or unknown value is treated as `private`.
 - **Partial:** semantic recall, because Qdrant uses hash-based embeddings today; graph
   serving; the installed-app acceptance pass, which is documented in
   [Memory v1 acceptance](proofs/memory-v1-acceptance.md),
-  [remaining gates](proofs/memory-v1-remaining-gates.md), and their
-  [runbook](proofs/memory-v1-testing-pass.md).
+  [remaining gates](proofs/memory-v1-remaining-gates.md), their
+  [runbook](proofs/memory-v1-testing-pass.md), and the short
+  [curtain demo](proofs/memory-curtain-demo.md).
 - **Not built:** live CloudKit / cross-device replica activation, knowledge-sync invoke, vision memory, and reflection beyond nightly (egress policy + fanout-disabled + `infer.write` encoding are source-closed — see [proofs/memory-v1-remaining-gates.md](proofs/memory-v1-remaining-gates.md))
   consolidation.
 
