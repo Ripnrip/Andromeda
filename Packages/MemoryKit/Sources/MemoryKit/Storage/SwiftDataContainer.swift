@@ -59,9 +59,13 @@ public actor SwiftDataContainer: ModelActor {
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: context)
     }
 
+    // 🛡️ Every configuration below passes `cloudKitDatabase: .none`. Without it SwiftData infers a
+    // CloudKit container from the host app's entitlements and mirrors the whole store, private rows
+    // included, around `VisibilityFilter`. Export belongs to `CloudKitSyncEngine` alone.
+
     /// 💎 Create an in-memory database vault - perfect for transient testing rites
     public static func createInMemory() throws -> SwiftDataContainer {
-        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: AnimaEpisodicRecord.self, configurations: configuration)
         return SwiftDataContainer(modelContainer: container)
     }
@@ -70,9 +74,9 @@ public actor SwiftDataContainer: ModelActor {
     public static func createOnDisk(at url: URL? = nil) throws -> SwiftDataContainer {
         let configuration: ModelConfiguration
         if let url = url {
-            configuration = ModelConfiguration(url: url)
+            configuration = ModelConfiguration(url: url, cloudKitDatabase: .none)
         } else {
-            configuration = ModelConfiguration()
+            configuration = ModelConfiguration(cloudKitDatabase: .none)
         }
         let container = try ModelContainer(for: AnimaEpisodicRecord.self, configurations: configuration)
         return SwiftDataContainer(modelContainer: container)

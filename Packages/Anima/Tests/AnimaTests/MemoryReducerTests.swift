@@ -154,6 +154,22 @@ struct MemoryReducerTests {
         print("🎉 ✨ CLOUD SYNCHRONIZATION FAILURE RECOVERY VETTED!")
     }
 
+    @Test("☁️ The unwired live sync client reports unavailable, never success")
+    func testUnwiredLiveSyncReportsUnavailable() async {
+        let store = TestStore(initialState: MemoryReducer.State()) {
+            MemoryReducer()
+        } withDependencies: {
+            $0.syncClient = .liveValue
+        }
+
+        await store.send(.triggerSync) {
+            $0.syncStatus = .syncing
+        }
+        await store.receive(.syncResponse(.failure(.syncNotAvailable))) {
+            $0.syncStatus = .failed(.syncNotAvailable)
+        }
+    }
+
     @Test("🌙 Ignore duplicate sync triggers while already syncing (no second effect)")
     func testDuplicateSyncIgnoredWhileSyncing() async {
         let store = TestStore(
