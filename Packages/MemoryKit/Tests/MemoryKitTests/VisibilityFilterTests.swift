@@ -338,4 +338,17 @@ struct VisibilityFilterTests {
         #expect(VisibilityFilter.isAllowed(visibility: "internal", target: .localMaterialization) == true)
         #expect(VisibilityFilter.isAllowed(visibility: "private", target: .ladybugIndex) == true)
     }
+
+    /// Classification skips the name prefix that redaction needs, so check that they still agree.
+    @Test("🔒 Named secrets are classified and redacted alike", arguments: [
+        ("password=hunter22", true), ("MY_DB_PASSWORD = hunter22", true), ("prod-api-key: abc", true),
+        (#"{"stripe_client_secret": "abc def"}"#, true), ("x9_clientId='abc'", true), ("a__passwd:abc", true), ("password:hunter2", true),
+        ("the password policy changed", false), ("api_keys = 3", false), ("passwords: two", false),
+        (String(repeating: "long_word-", count: 40), false),
+    ])
+    func namedSecretsAgree(text: String, secret: Bool) {
+        let visibility = VisibilityFilter.determineVisibility(for: text, suggestedVisibility: "public")
+        #expect(visibility == (secret ? "internal" : "public"))
+        #expect((VisibilityFilter.redactSensitiveData(in: text) != text) == secret)
+    }
 }

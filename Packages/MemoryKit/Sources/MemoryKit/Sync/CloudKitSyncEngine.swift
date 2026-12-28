@@ -469,7 +469,9 @@ public actor CloudKitSyncEngine {
 
     /// Conservatively reclassify every local text field, including metadata omitted from the wire;
     /// a stale public label cannot override content restrictions. No local record is rewritten.
-    private static func exportVisibility(of snapshot: AnimaEpisodicRecordSnapshot) -> String {
+    private static func exportVisibility(
+        of snapshot: AnimaEpisodicRecordSnapshot, using patterns: VisibilityFilter.Patterns
+    ) -> String {
         let textFields = [
             snapshot.contentHash, snapshot.project, snapshot.agent,
             snapshot.narrative, snapshot.provenance, snapshot.materializedPath ?? ""
@@ -477,7 +479,8 @@ public actor CloudKitSyncEngine {
         return VisibilityFilter.determineVisibility(
             for: textFields.joined(separator: "\n"),
             suggestedVisibility: snapshot.visibility,
-            tags: snapshot.tags
+            tags: snapshot.tags,
+            using: patterns
         )
     }
 
@@ -497,15 +500,18 @@ public actor CloudKitSyncEngine {
             }
         }
 
+        let patterns = VisibilityFilter.Patterns()
         var skippedVisibility = 0
         var candidates: [PersistentIdentifier] = []
         for page in try localIdentifiers().chunked(into: CloudKitWireMetadata.maximumBatchRecords) {
             try Task.checkCancellation()
+            // Checking a large store is CPU work with nothing to wait for, so let other tasks run.
+            await Task.yield()
             let context = ModelContext(modelContainer)
             for row in try rows(for: page, in: context) {
                 let local = row.toSnapshot
                 try CloudKitWireMetadata.validateSize(of: local)
-                guard Self.isExportable(local) else {
+                guard Self.isExportable(local, using: patterns) else {
                     skippedVisibility += 1
                     continue
                 }
@@ -522,10 +528,14 @@ public actor CloudKitSyncEngine {
             var ready: [AnimaEpisodicRecordSnapshot] = []
             for local in try snapshots(for: page) {
                 try CloudKitWireMetadata.validateSize(of: local)
-                if Self.isExportable(local) { ready.append(local) } else { skippedVisibility += 1 }
+                if Self.isExportable(local, using: patterns) {
+                    ready.append(local)
+                } else {
+                    skippedVisibility += 1
+                }
             }
             for batch in CloudKitWireMetadata.batches(of: ready) {
-                unchanged += try await push(batch)
+                unchanged += try await push(batch, using: patterns)
             }
         }
         return .completed(
@@ -534,7 +544,9 @@ public actor CloudKitSyncEngine {
     }
 
     /// Writes the records that differ from iCloud and returns how many already matched before this sync.
-    private func push(_ batch: [AnimaEpisodicRecordSnapshot]) async throws -> Int {
+    private func push(
+        _ batch: [AnimaEpisodicRecordSnapshot], using patterns: VisibilityFilter.Patterns
+    ) async throws -> Int {
         try Task.checkCancellation()
         try verifySyncPrerequisites()
         let existing = try await loadRecords(for: batch)
@@ -547,7 +559,7 @@ public actor CloudKitSyncEngine {
         for local in batch {
             // Recheck the same immutable snapshot immediately before transport, not mutable
             // model objects or uninspected fields fetched from the remote record.
-            let visibility = Self.exportVisibility(of: local)
+            let visibility = Self.exportVisibility(of: local, using: patterns)
             guard VisibilityFilter.isAllowed(visibility: visibility, target: .cloudKit) else {
                 throw SyncError.exportPolicyBlocked
             }
@@ -620,8 +632,10 @@ public actor CloudKitSyncEngine {
         return records
     }
 
-    private static func isExportable(_ snapshot: AnimaEpisodicRecordSnapshot) -> Bool {
-        VisibilityFilter.isAllowed(visibility: exportVisibility(of: snapshot), target: .cloudKit)
+    private static func isExportable(
+        _ snapshot: AnimaEpisodicRecordSnapshot, using patterns: VisibilityFilter.Patterns
+    ) -> Bool {
+        VisibilityFilter.isAllowed(visibility: exportVisibility(of: snapshot, using: patterns), target: .cloudKit)
     }
 
     // MARK: - Local reads
