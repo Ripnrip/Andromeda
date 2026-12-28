@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "esbuild main.ts --bundle --external:obsidian --platform=browser --format=cjs --target=es2020 --outfile=main.js",
+    "build": "esbuild main.ts --bundle --loader:.png=dataurl --external:obsidian --platform=browser --format=cjs --target=es2020 --outfile=main.js",
     "check": "tsc --noEmit"
   },
   "devDependencies": {
