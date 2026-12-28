@@ -2,6 +2,17 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-27 — Memory v1 signed off on one Mac
+
+### Fixed
+- `install-cli` and `install-app` accept release builds that also declare the Xcode toolchain's Swift runtime path (#132).
+
+### Verified
+- Installed from `main` `720399b`, saved a test memory, restarted the app and read the same memory back. See the [runbook log](docs/proofs/memory-v1-testing-pass.md#execution-log).
+
+### Not covered
+- Live iCloud sync, copying memories between devices, and a live run of the deprecated `infer.write` name.
+
 ## 2026-12-24 — Documentation reset
 
 ### Changed

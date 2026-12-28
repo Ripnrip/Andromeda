@@ -8,7 +8,7 @@ Canonical honesty table: [docs/ANDROMEDA-CONTROL-PLANE.md](docs/ANDROMEDA-CONTRO
 
 | Pillar | Near horizon | Honesty |
 |--------|--------------|---------|
-| Memory (Anima) | Battle-test dual-home; Letta WS; CloudKit GUI | 🚧 |
+| Memory (Anima) | v1 signed off on one Mac; next: live iCloud sync, cross-device copies, live `infer.write` pass; battle-test dual-home; Letta WS; CloudKit GUI | 🚧 |
 | MCP home | Shared `MCPServerRegistry` lifecycle + dedupe (BIN-41 lineage → Gate F) | 🚧 observe; consolidate 📐 |
 | Skills home | `SkillRegistry` inventory → invoke surface (HAB-39) | 🚧 observe; invoke 📐 |
 | LLM proxy | Autocache → multi-provider / OpenAI-compat / breakers (Gate D) | 🚧 Autocache only |
