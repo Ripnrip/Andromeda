@@ -34,33 +34,44 @@ struct HUDIdentifierTests {
         var identifiers: Set<String> = []
         private(set) var visitedCount = 0
         var debugDump: [String] = []
+        /// True once a message timed out. The rest of the tree would likely time
+        /// out too, one message after another, so the walk stops and is retried.
+        private(set) var isStalled = false
         /// Lets an abandoned walk stop, so it cannot query a later test's window.
         let isCancelled: @Sendable () -> Bool
+        /// Reports the running node count, so a walk that never ends still shows
+        /// how far it got.
+        let onVisit: @Sendable (Int) -> Void
 
-        init(isCancelled: @escaping @Sendable () -> Bool) {
+        init(
+            isCancelled: @escaping @Sendable () -> Bool,
+            onVisit: @escaping @Sendable (Int) -> Void
+        ) {
             self.isCancelled = isCancelled
+            self.onVisit = onVisit
         }
 
         mutating func visit(_ element: AXUIElement, depth: Int = 0) {
-            guard depth < 30, !isCancelled() else { return }
+            guard depth < 30, !isStalled, !isCancelled() else { return }
             visitedCount += 1
+            onVisit(visitedCount)
 
-            let identifier = Self.string(element, kAXIdentifierAttribute as CFString) ?? ""
+            let identifier = string(element, kAXIdentifierAttribute as CFString) ?? ""
             if !identifier.isEmpty {
                 identifiers.insert(identifier)
             }
             if ProcessInfo.processInfo.environment["HUD_AX_DEBUG"] != nil {
-                let role = Self.string(element, kAXRoleAttribute as CFString) ?? "?"
-                let childCount = (Self.array(element, kAXChildrenAttribute as CFString) ?? []).count
-                let description = Self.string(element, kAXDescriptionAttribute as CFString) ?? ""
-                let size = Self.value(element, kAXSizeAttribute as CFString).map(Self.axSize) ?? .zero
+                let role = string(element, kAXRoleAttribute as CFString) ?? "?"
+                let childCount = (array(element, kAXChildrenAttribute as CFString) ?? []).count
+                let description = string(element, kAXDescriptionAttribute as CFString) ?? ""
+                let size = value(element, kAXSizeAttribute as CFString).map(Self.axSize) ?? .zero
                 debugDump.append(
                     String(repeating: "  ", count: depth)
                         + "\(role) id='\(identifier)' desc='\(description)' "
                         + "size=\(Int(size.width))x\(Int(size.height)) children=\(childCount)"
                 )
             }
-            if let children = Self.array(element, kAXChildrenAttribute as CFString) {
+            if let children = array(element, kAXChildrenAttribute as CFString) {
                 for child in children {
                     // Swift can't conditionally cast CF types — compare the
                     // type ID, then downcast with intent.
@@ -72,22 +83,26 @@ struct HUDIdentifierTests {
             }
         }
 
-        private static func string(_ element: AXUIElement, _ attribute: CFString) -> String? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else { return nil }
-            return value as? String
+        private mutating func string(_ element: AXUIElement, _ attribute: CFString) -> String? {
+            value(element, attribute) as? String
         }
 
-        private static func array(_ element: AXUIElement, _ attribute: CFString) -> [Any]? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else { return nil }
-            return value as? [Any]
+        private mutating func array(_ element: AXUIElement, _ attribute: CFString) -> [Any]? {
+            value(element, attribute) as? [Any]
         }
 
-        private static func value(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
+        private mutating func value(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
+            guard !isStalled else { return nil }
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else { return nil }
-            return value
+            switch AXUIElementCopyAttributeValue(element, attribute, &value) {
+            case .success:
+                return value
+            case .cannotComplete:
+                isStalled = true
+                return nil
+            default:
+                return nil
+            }
         }
 
         /// 🎨 Unpacks an `AXValue` CGSize for the debug dump.
@@ -104,6 +119,7 @@ struct HUDIdentifierTests {
         var identifiers: Set<String> = []
         var visitedCount = 0
         var attempts = 0
+        var stalledWalks = 0
         var dump: [String] = []
         var isCancelled = false
     }
@@ -113,6 +129,10 @@ struct HUDIdentifierTests {
     /// Per-message AX IPC budget. Without this, a contended AX server can block
     /// one `AXUIElementCopyAttributeValue` for the entire ceiling with zero
     /// visited nodes and no retry (`attempts 1, visited 0` on CI).
+    ///
+    /// Set on the system-wide element, which makes it the default for the whole
+    /// process. Set on the app element it covers that one element, and every
+    /// window and control below it keeps the much longer system timeout.
     private static let axMessageTimeout: Float = 1.5
 
     private func identifiers<Content: View>(in view: Content, frame: CGSize) -> Set<String> {
@@ -159,22 +179,24 @@ struct HUDIdentifierTests {
         let store = OSAllocatedUnfairLock(initialState: WalkProgress())
         let semaphore = DispatchSemaphore(value: 0)
         let started = Date()
-        let messageTimeout = Self.axMessageTimeout
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.axMessageTimeout)
         DispatchQueue.global(qos: .userInitiated).async {
             let isCancelled: @Sendable () -> Bool = { store.withLock { $0.isCancelled } }
             while !isCancelled() {
                 store.withLock { $0.attempts += 1 }
                 let appElement = AXUIElementCreateApplication(getpid())
-                AXUIElementSetMessagingTimeout(appElement, messageTimeout)
-                var walk = AccessibilityWalk(isCancelled: isCancelled)
+                var walk = AccessibilityWalk(
+                    isCancelled: isCancelled,
+                    onVisit: { count in store.withLock { $0.visitedCount = count } }
+                )
                 walk.visit(appElement)
-                let (found, visitedCount, dump) = (walk.identifiers, walk.visitedCount, walk.debugDump)
+                let (found, isStalled, dump) = (walk.identifiers, walk.isStalled, walk.debugDump)
                 store.withLock {
                     $0.identifiers = found
-                    $0.visitedCount = visitedCount
+                    $0.stalledWalks += isStalled ? 1 : 0
                     $0.dump = dump
                 }
-                if found.contains(where: { $0.hasPrefix("hud") }) { break }
+                if !isStalled, found.contains(where: { $0.hasPrefix("hud") }) { break }
                 Thread.sleep(forTimeInterval: 0.1)
             }
             semaphore.signal()
@@ -191,7 +213,7 @@ struct HUDIdentifierTests {
         }
         let found = progress.identifiers
         let elapsed = Date().timeIntervalSince(started)
-        let summary = "attempts \(progress.attempts), \(String(format: "%.1f", elapsed))s, "
+        let summary = "attempts \(progress.attempts) (\(progress.stalledWalks) stalled), \(String(format: "%.1f", elapsed))s, "
             + "last walk visited \(progress.visitedCount) nodes, identifiers \(found.sorted())"
 
         print("🔍 AX walk: \(summary)")

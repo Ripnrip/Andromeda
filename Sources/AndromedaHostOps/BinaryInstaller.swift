@@ -717,6 +717,41 @@ public actor BinaryInstaller {
         return normalized == systemSwiftRuntimeRpath
     }
 
+    /// True when an `LC_RPATH` entry points at the Swift back-deployment runtime
+    /// inside an Xcode toolchain
+    /// (`…/<name>.xctoolchain/usr/lib/swift-<major>.<minor>/macosx`).
+    ///
+    /// SwiftPM stamps this build-machine path into release executables next to
+    /// `/usr/lib/swift`. It is never a place an installed binary should load from,
+    /// so it does not compete with a verified system load. Any other absolute
+    /// path, including one that uses `.` or `..`, is not recognised.
+    public static func isToolchainSwiftRuntimeRpath(_ path: String) -> Bool {
+        let normalized = path.hasSuffix("/") ? String(path.dropLast()) : path
+        let components = normalized.split(separator: "/", omittingEmptySubsequences: false)
+        guard normalized.hasPrefix("/"),
+              !components.contains("."),
+              !components.contains(".."),
+              components.count > 6
+        else {
+            return false
+        }
+        let tail = Array(components.suffix(5))
+        let versionPrefix = "swift-"
+        guard tail[0].hasSuffix(".xctoolchain"),
+              tail[1] == "usr",
+              tail[2] == "lib",
+              tail[3].hasPrefix(versionPrefix),
+              tail[4] == "macosx"
+        else {
+            return false
+        }
+        let version = tail[3].dropFirst(versionPrefix.count)
+            .split(separator: ".", omittingEmptySubsequences: false)
+        return version.count == 2 && version.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+    }
+
     /// True when a system library path resolves on disk or in the macOS dyld shared cache.
     public static func isSystemLibraryAvailable(_ path: String) -> Bool {
         if FileManager.default.fileExists(atPath: path) {
@@ -736,8 +771,9 @@ public actor BinaryInstaller {
     /// `LC_RPATH /usr/lib/swift` on release SwiftPM executables. Fails closed
     /// unless every invariant holds:
     /// 1. the Mach-O image declares `LC_RPATH /usr/lib/swift`,
-    /// 2. every declared `LC_RPATH` is either adjacent or `/usr/lib/swift` (no
-    ///    competing unsupported search directory like `@executable_path/../lib`),
+    /// 2. every declared `LC_RPATH` is adjacent, `/usr/lib/swift`, or an Xcode
+    ///    toolchain's Swift runtime directory (no competing unsupported search
+    ///    directory like `@executable_path/../lib`),
     /// 3. the load is a flat `@rpath/libswift*.dylib` (not the image's own ID),
     /// 4. no build-shipped file with that name exists beside `sourceDirectory`,
     /// 5. `/usr/lib/swift/<name>` is verified present on disk or in the dyld shared cache.
@@ -750,7 +786,11 @@ public actor BinaryInstaller {
         systemLibraryAvailable: (String) -> Bool = BinaryInstaller.isSystemLibraryAvailable
     ) -> [LinkedLibrary] {
         guard rpaths.contains(where: { isSystemSwiftRuntimeRpath($0.path) }),
-              rpaths.allSatisfy({ isAdjacentRpath($0.path) || isSystemSwiftRuntimeRpath($0.path) })
+              rpaths.allSatisfy({
+                  isAdjacentRpath($0.path)
+                      || isSystemSwiftRuntimeRpath($0.path)
+                      || isToolchainSwiftRuntimeRpath($0.path)
+              })
         else {
             return []
         }
@@ -775,7 +815,7 @@ public actor BinaryInstaller {
 
     /// Rewrites verified `/usr/lib/swift` `@rpath/libswift*.dylib` loads on a staged
     /// binary to direct `/usr/lib/swift/<name>` system paths and removes `/usr/lib/swift`
-    /// `LC_RPATH` entries so downstream adjacent-rpath, signing, and launchd checks
+    /// and Xcode toolchain Swift runtime `LC_RPATH` entries so downstream adjacent-rpath, signing, and launchd checks
     /// observe a clean system load. Returns the resulting `otool -L` load list.
     public static func normalizeSystemSwiftRuntimeLoads(
         at stagedURL: URL,
@@ -822,7 +862,9 @@ public actor BinaryInstaller {
         }
 
         var deletedRpaths: Set<String> = []
-        for entry in rpaths where isSystemSwiftRuntimeRpath(entry.path) {
+        for entry in rpaths
+            where isSystemSwiftRuntimeRpath(entry.path) || isToolchainSwiftRuntimeRpath(entry.path)
+        {
             guard deletedRpaths.insert(entry.path).inserted else { continue }
             let deleteResult = try await shell.execute([
                 "/usr/bin/install_name_tool",
