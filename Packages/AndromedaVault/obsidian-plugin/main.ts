@@ -1,5 +1,7 @@
 import { App, ItemView, Modal, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 
+import andromedaIcon from "../../../web/public/andromeda-icon.png";
+
 const VIEW = "andromeda-vault-browser";
 const GENERATED = "Andromeda-Generated/";
 const HUMAN = "Andromeda-Human";
@@ -17,6 +19,7 @@ class VaultBrowser extends ItemView {
     private render(): void {
         const el = this.contentEl;
         el.empty();
+        el.createEl("img", { attr: { src: andromedaIcon, alt: "Andromeda", width: "56", height: "56" } });
         el.createEl("h2", { text: "Andromeda Vault" });
         el.createEl("p", { text: "Browse generated notes and human contributions in this vault." });
         const search = el.createEl("input", { type: "search", placeholder: "Filter note names" });
