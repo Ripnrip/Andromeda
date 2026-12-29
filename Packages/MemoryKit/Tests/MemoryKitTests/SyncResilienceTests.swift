@@ -154,6 +154,24 @@ struct SyncResilienceTests {
         #expect(await cloud.count == 100)
     }
 
+    /// The seal check covers exact contents, so a memory edited after it isn't sent until the next sync.
+    @Test("An edit after the seal check stops the sync")
+    func editAfterSealCheck() async throws {
+        let (store, ids) = try await Self.store(count: 150)
+        let cloud = FakeCloud()
+        await cloud.onFirstSave { sent in
+            for id in ids where !sent.contains(id) {
+                try? await store.update(Self.snapshot(id: id, narrative: "edited \(id)"))
+            }
+        }
+        let engine = Self.engine(store, cloud, sealVerifier: { _ in .success(()) })
+        await #expect(throws: SyncError.sealVerificationFailed("A memory changed after its seal was checked")) {
+            try await engine.sync()
+        }
+        #expect(await cloud.count == 100)
+        #expect(try await engine.sync() == .completed(uploaded: 50, unchanged: 100, skippedVisibility: 0))
+    }
+
     // MARK: - Fixtures
 
     private static func slowDown(_ seconds: Double) -> CKError {
@@ -181,12 +199,13 @@ struct SyncResilienceTests {
 
     private static func engine(
         _ store: SwiftDataContainer, _ cloud: FakeCloud, attempts: Int = 3, delay: Double = 0,
-        clock: FakeClock = FakeClock()
+        clock: FakeClock = FakeClock(),
+        sealVerifier: (@Sendable ([AnimaEpisodicRecordSnapshot]) -> Result<Void, SyncError>)? = nil
     ) -> CloudKitSyncEngine {
         CloudKitSyncEngine(
             modelContainer: store.modelContainer, ckDatabase: cloud, deviceMonitor: MockDeviceStateMonitor(),
             syncConfig: .testing(maxRetryAttempts: attempts, retryDelay: delay),
-            now: { clock.now }, sleep: { clock.sleep($0) }
+            sealVerifier: sealVerifier, now: { clock.now }, sleep: { clock.sleep($0) }
         )
     }
 }

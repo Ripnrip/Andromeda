@@ -489,15 +489,18 @@ public actor CloudKitSyncEngine {
     /// neither memory use nor a request grows with the size of the store.
     private func performOneWayPushRitual() async throws -> SyncResult {
         try Task.checkCancellation()
+        var verified: [UUID: AnimaEpisodicRecordSnapshot]?
         if let sealVerifier {
             // A seal covers the whole chain, so it needs every record at once.
             let identifiers = try localIdentifiers()
             guard identifiers.count <= CloudKitWireMetadata.maximumSealedRecords else {
                 throw SyncError.exportLimitExceeded
             }
-            if case .failure(let sealError) = sealVerifier(try snapshots(for: identifiers)) {
+            let sealed = try snapshots(for: identifiers)
+            if case .failure(let sealError) = sealVerifier(sealed) {
                 throw sealError
             }
+            verified = Dictionary(uniqueKeysWithValues: sealed.map { ($0.id, $0) })
         }
 
         let patterns = VisibilityFilter.Patterns()
@@ -527,6 +530,10 @@ public actor CloudKitSyncEngine {
             // Rows may have changed since the check above, so classify what was just read.
             var ready: [AnimaEpisodicRecordSnapshot] = []
             for local in try snapshots(for: page) {
+                // The seal vouches only for what it saw. The next sync verifies the new contents.
+                if let verified, verified[local.id] != local {
+                    throw SyncError.sealVerificationFailed("A memory changed after its seal was checked")
+                }
                 try CloudKitWireMetadata.validateSize(of: local)
                 if Self.isExportable(local, using: patterns) {
                     ready.append(local)

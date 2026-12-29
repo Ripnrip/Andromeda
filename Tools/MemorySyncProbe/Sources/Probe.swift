@@ -10,6 +10,29 @@ private enum ProbeError: Error {
     case runAlreadySeeded
     case runNotSeeded
     case neverInterrupted
+    case cleanupNotConfirmed
+    case unreadableRecord
+}
+
+/// A copy of one iCloud record, written to disk before that record is deleted.
+private struct RecordBackup: Codable {
+    let id: String
+    let metadataVersion: Int
+    let createdAt: Date
+    let narrative: String
+    let visibility: String
+
+    init(_ record: CKRecord) throws {
+        guard let version = record["metadataVersion"] as? Int, let createdAt = record["createdAt"] as? Date,
+              let narrative = record["narrative"] as? String, let visibility = record["visibility"] as? String else {
+            throw ProbeError.unreadableRecord
+        }
+        id = record.recordID.recordName
+        metadataVersion = version
+        self.createdAt = createdAt
+        self.narrative = narrative
+        self.visibility = visibility
+    }
 }
 
 private struct Check: Encodable {
@@ -79,6 +102,14 @@ private struct Run {
         self.id = id
         directory = URL.applicationSupportDirectory
             .appending(path: "com.binarybros.andromeda.synctest/runs/\(id)", directoryHint: .isDirectory)
+    }
+
+    /// Saves copies of the run's iCloud records under `legacy/`, without replacing an earlier backup.
+    func backUp(_ records: [CKRecord]) throws {
+        let folder = directory.appending(path: "legacy", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(records.map(RecordBackup.init))
+        try data.write(to: folder.appending(path: "icloud-\(UUID().uuidString).json"), options: .withoutOverwriting)
     }
 
     private var manifestURL: URL { directory.appending(path: "manifest.json") }
@@ -199,9 +230,11 @@ private struct Probe {
 
     static func main() async {
         do {
-            let arguments = CommandLine.arguments.dropFirst()
-            guard arguments.count == 2, let command = arguments.first.flatMap(Command.init(rawValue:)),
-                  let id = arguments.last else { throw ProbeError.usage }
+            let arguments = Array(CommandLine.arguments.dropFirst())
+            guard arguments.count >= 2, let command = Command(rawValue: arguments[0]) else { throw ProbeError.usage }
+            let id = arguments[1]
+            let confirmations = arguments.dropFirst(2)
+            guard command == .cleanup || confirmations.isEmpty else { throw ProbeError.usage }
             let run = try Run(id: id)
             let checks: [Check] = switch command {
             case .offline: try await offline(run)
@@ -210,7 +243,7 @@ private struct Probe {
             case .bulk: try await bulk(run)
             case .interrupt: try await interrupt(run)
             case .resume: try await resume(run)
-            case .cleanup: try await cleanup(run)
+            case .cleanup: try await cleanup(run, confirmations: Array(confirmations))
             }
             let report = Report(command: command.rawValue, run: id, checks: checks)
             let encoder = JSONEncoder()
@@ -301,16 +334,24 @@ private struct Probe {
         ]
     }
 
-    /// Deletes only record IDs written in this run's manifest.
-    private static func cleanup(_ run: Run) async throws -> [Check] {
+    /// Deletes only record IDs written in this run's manifest, after the run ID is confirmed three times
+    /// and every record still in iCloud has been copied to disk.
+    private static func cleanup(_ run: Run, confirmations: [String]) async throws -> [Check] {
+        guard confirmations == Array(repeating: run.id, count: 3) else { throw ProbeError.cleanupNotConfirmed }
         let database = DeadlineCloudKitDatabase(try await liveDatabase())
+        var found: [CKRecord] = []
+        for ids in try recordIDs(run) { found += try await present(ids, in: database) }
+        if !found.isEmpty { try run.backUp(found) }
         for ids in try recordIDs(run) {
             _ = try await database.modifyRecords(
                 saving: [], deleting: ids, savePolicy: .ifServerRecordUnchanged, atomically: false
             )
         }
         let remaining = try await presentCount(run, database: database)
-        return [Check(name: "none of this run's records are in iCloud", passed: remaining == 0, detail: "\(remaining)")]
+        return [
+            Check(name: "records backed up before deleting", passed: true, detail: "\(found.count)"),
+            Check(name: "none of this run's records are in iCloud", passed: remaining == 0, detail: "\(remaining)"),
+        ]
     }
 
     /// The run's record IDs in groups small enough for one request.
@@ -321,16 +362,16 @@ private struct Probe {
 
     /// Asks iCloud directly how many of the run's records it holds.
     private static func presentCount(_ run: Run, database: any CloudKitDatabase) async throws -> Int {
-        var present = 0
-        for ids in try recordIDs(run) {
-            for result in try await database.records(for: ids, desiredKeys: nil).values {
-                do {
-                    _ = try result.get()
-                    present += 1
-                } catch let error as CKError where error.code == .unknownItem { continue }
-            }
+        var count = 0
+        for ids in try recordIDs(run) { count += try await present(ids, in: database).count }
+        return count
+    }
+
+    /// The records iCloud holds for these IDs. Anything but a definite "no such record" stops the probe.
+    private static func present(_ ids: [CKRecord.ID], in database: any CloudKitDatabase) async throws -> [CKRecord] {
+        try await database.records(for: ids, desiredKeys: nil).values.compactMap { result in
+            do { return try result.get() } catch let error as CKError where error.code == .unknownItem { return nil }
         }
-        return present
     }
 
     private static func engine(for store: SwiftDataContainer, database: any CloudKitDatabase) -> CloudKitSyncEngine {

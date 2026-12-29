@@ -10,7 +10,7 @@ Test-only macOS app for the first real iCloud upload. It uses its own bundle ID,
 | `bulk <run>` | iCloud | Uploads 1,001 memories, then expects a repeat sync to send none |
 | `interrupt <run>` | iCloud | Starts a 200-memory upload and kills itself after the first group arrives (ends with signal 9) |
 | `resume <run>` | iCloud | Reopens that store and expects only the rest to be sent |
-| `cleanup <run>` | iCloud | Deletes that run's records and nothing else |
+| `cleanup <run> <run> <run> <run>` | iCloud | Copies that run's records to `legacy/` in its folder, then deletes them and nothing else. The three extra run IDs confirm the deletion |
 
 Each command prints JSON and exits non-zero if a check fails. Run `offline` before `idle`, and both before `upload`. `bulk` and `interrupt` fill their own store, so give each a new run ID.
 

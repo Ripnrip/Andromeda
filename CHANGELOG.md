@@ -2,6 +2,12 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-29 — Sealed syncs send only what was checked
+
+### Fixed
+- A sync with a seal verifier stops if a memory changes after its seal was checked. The 2026-12-28 change could have sent the edited text without checking it. No app calls the upload yet.
+- `MemorySyncProbe cleanup` needs the run ID confirmed three times, and copies the records to disk before deleting them.
+
 ## 2026-12-28 — iCloud upload survives trouble
 
 No app calls the upload yet. This changes the engine and adds a test-only app that runs it against real iCloud.
