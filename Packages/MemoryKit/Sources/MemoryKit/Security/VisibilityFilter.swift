@@ -81,15 +81,17 @@ public enum VisibilityFilter: Sendable {
     }
 
     // 🌟 Cloak / secrets markers in narrative text — computed for Sendable safety
+    // Word edges are spelled out: Swift's Unicode `\b` finds no edge in `cloak:x` or `cloak.txt`, so
+    // those slipped through. `MemoryPrivacyPolicy` keeps the same vocabulary; change both together.
     private static var cloakPatterns: [Regex<AnyRegexOutput>] {
         [
             #"(?i)\[cloak\]"#,
-            #"(?i)#cloak\b"#,
-            #"(?i)\bcloak\b"#,
+            #"(?i)#cloak(?![a-z0-9_])"#,
+            #"(?i)(?:^|[^a-z0-9_])cloak(?![a-z0-9_])"#,
             #"(?i)\[secrets?\]"#,
-            #"(?i)#secrets?\b"#,
+            #"(?i)#secrets?(?![a-z0-9_])"#,
             #"(?i)\[credentials?\]"#,
-            #"(?i)#credentials?\b"#
+            #"(?i)#credentials?(?![a-z0-9_])"#
         ].compactMap { try? Regex($0) }
     }
 

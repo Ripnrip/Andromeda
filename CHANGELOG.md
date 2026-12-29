@@ -2,6 +2,12 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-29 — Privacy markers next to punctuation
+
+### Fixed
+- Both privacy filters recognise cloak, secret and credential markers followed or preceded by punctuation, such as `cloak:x`, `#secret:x` and `cloak.txt`. Until now a memory marked to share could leave the device despite such a marker.
+- `MemoryPrivacyPolicy` also recognises `password:x`, as MemoryKit's filter has since 2026-12-28.
+
 ## 2026-12-29 — Sealed syncs send only what was checked
 
 ### Fixed

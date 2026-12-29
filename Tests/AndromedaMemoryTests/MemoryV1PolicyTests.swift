@@ -76,6 +76,15 @@ struct MemoryV1PolicyTests {
         #expect(MemoryPrivacyPolicy.isExportable(record) == (privacy == .public || privacy == .project))
     }
 
+    /// Word edges are spelled out in the pattern, so check that they still exclude longer words.
+    @Test("longer words that contain a marker stay ordinary", arguments: [
+        "UNCLOAKED", "cloaks: two", "cloak_room", "#secretary", "passwords: two",
+    ])
+    func markerInsideWord(text: String) {
+        let intent = policyIntent(fixture: .init(content: text), privacy: .public)
+        #expect(MemoryPrivacyPolicy.effectivePrivacy(for: intent) == .public)
+    }
+
     /// Inspection has explicit byte/field ceilings. Oversize data fails closed as internal instead
     /// of truncating the scan and accidentally authorizing a credential hidden beyond the budget.
     @Test("privacy inspection is bounded and fails closed")
@@ -337,6 +346,10 @@ private let policySensitiveFixtures: [PolicySensitiveFixture] = [
     .init(content: "OAUTH_CLIENT_SECRET=fixture-only"),
     .init(content: #"{"SERVICE_API_KEY":"fixture only"}"#),
     .init(content: "Ordinary fixture [cloak]."),
+    .init(content: "Ordinary fixture cloak:value"),
+    .init(content: "Ordinary fixture #secret:value"),
+    .init(content: "Ordinary fixture cloak.txt"),
+    .init(content: "Ordinary fixture password:value"),
     .init(tags: ["#cloak"]),
     .init(tags: ["team-cloak"]),
     .init(tags: ["DATABASE_PASSWORD=fixture-only"]),

@@ -351,4 +351,15 @@ struct VisibilityFilterTests {
         #expect(visibility == (secret ? "internal" : "public"))
         #expect((VisibilityFilter.redactSensitiveData(in: text) != text) == secret)
     }
+
+    /// A marker ends at punctuation too, but a longer word that contains it isn't one.
+    @Test("🔒 Cloak markers are recognised next to punctuation", arguments: [
+        ("cloak:me", true), ("#cloak:me", true), ("see cloak.txt", true), ("a.cloak", true), ("CLOAK", true),
+        ("#secret:x", true), ("#credentials:x", true), ("we must cloak it", true),
+        ("UNCLOAKED", false), ("cloaks: two", false), ("cloak_room", false), ("#secretary", false),
+    ])
+    func cloakMarkersNextToPunctuation(text: String, cloaked: Bool) {
+        let visibility = VisibilityFilter.determineVisibility(for: text, suggestedVisibility: "public")
+        #expect(visibility == (cloaked ? "internal" : "public"))
+    }
 }
