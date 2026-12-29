@@ -2,6 +2,25 @@
 
 All notable changes to Andromeda will be documented here.
 
+## 2026-12-28 — iCloud upload survives trouble
+
+No app calls the upload yet. This changes the engine and adds a test-only app that runs it against real iCloud.
+
+### Changed
+- A sync sends only memories that differ from their iCloud copy, in groups of up to 100, and `SyncResult.completed` reports how many were already there.
+- Stores of any size upload. Until now, more than 1,000 memories uploaded nothing. A sync with a seal verifier keeps that limit.
+- When iCloud asks for a wait, the engine waits at least that long. A wait over 60 seconds ends the sync, and later calls leave iCloud alone until it's over.
+- A failed sync says why: iCloud can't be reached, not signed in, storage full, or asked to wait. Only problems that waiting can fix are retried.
+- `SystemDeviceStateMonitor` reports the real network state instead of always reporting Wi-Fi.
+- The privacy filter's patterns are compiled once per sync, and its slowest pattern no longer rescans long words. The 1,001-memory test runs about six times faster.
+
+### Fixed
+- The privacy filter now recognises a named secret with no space after the colon, such as `password:hunter2`. Until now it was neither kept local nor redacted.
+
+### Added
+- `DeadlineCloudKitDatabase` makes iCloud requests give up instead of waiting for days while offline.
+- `Tools/MemorySyncProbe`, a separate app with its own ID, container and store that uploads made-up memories only.
+
 ## 2026-12-28 — Memory stays local before any iCloud work
 
 ### Fixed

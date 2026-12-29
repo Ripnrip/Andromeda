@@ -149,19 +149,24 @@ struct MemoryV1SyncMetadataTests {
         }
     }
 
-    /// Record count and policy-input bytes are bounded before any lookup. Overflow is an explicit
-    /// blocked outcome, not truncation presented as a completed full-store export. Scratch only.
+    /// Policy-input bytes, and the number of records a seal must cover, are bounded before any lookup.
+    /// Overflow is an explicit blocked outcome, not truncation presented as a completed export.
     @Test("Export input budgets fail closed before transport", arguments: [false, true])
-    func exportBudgetsPerformZeroTransport(_ manyRecords: Bool) async throws {
+    func exportBudgetsPerformZeroTransport(_ sealed: Bool) async throws {
         let records: [AnimaEpisodicRecordSnapshot]
-        if manyRecords {
-            records = (0...CloudKitWireMetadata.maximumRecords).map { index in Self.snapshot(hash: "budget-\(index)") }
+        if sealed {
+            records = (0...CloudKitWireMetadata.maximumSealedRecords).map { index in Self.snapshot(hash: "budget-\(index)") }
         } else {
             records = [Self.snapshot(narrative: String(repeating: "x", count: CloudKitWireMetadata.maximumTextBytes + 1))]
         }
         let (model, _) = try Self.store(records)
         let database = MetadataDatabase(shape: .missing)
-        let engine = Self.engine(model: model, database: database)
+        let accepting: @Sendable ([AnimaEpisodicRecordSnapshot]) -> Result<Void, SyncError> = { _ in .success(()) }
+        let verifier = sealed ? accepting : nil
+        let engine = CloudKitSyncEngine(
+            modelContainer: model, ckDatabase: database, deviceMonitor: MetadataDeviceMonitor(),
+            syncConfig: .testing(retryDelay: 0), sealVerifier: verifier
+        )
         await #expect(throws: SyncError.exportLimitExceeded) { try await engine.sync() }
         let observed = await database.observation()
         #expect(observed.lookups == 0)

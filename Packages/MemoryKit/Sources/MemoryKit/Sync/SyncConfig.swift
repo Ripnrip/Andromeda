@@ -10,6 +10,8 @@
  */
 
 import Foundation
+import Network
+import os
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -97,7 +99,23 @@ public protocol DeviceStateMonitoring: Sendable {
 }
 
 public final class SystemDeviceStateMonitor: DeviceStateMonitoring {
-    public init() {}
+    private let pathMonitor = NWPathMonitor()
+    /// Nil until the system's first report, which arrives shortly after launch.
+    private let connection = OSAllocatedUnfairLock<ConnectionStatus?>(initialState: nil)
+
+    public init() {
+        pathMonitor.pathUpdateHandler = { [connection] path in
+            let status: ConnectionStatus = if path.status != .satisfied {
+                .disconnected
+            } else {
+                path.usesInterfaceType(.cellular) ? .cellular : .wifi
+            }
+            connection.withLock { $0 = status }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "Andromeda.MemoryKit.path"))
+    }
+
+    deinit { pathMonitor.cancel() }
 
     public func currentBatteryState() -> BatteryState {
         #if os(iOS)
@@ -120,7 +138,9 @@ public final class SystemDeviceStateMonitor: DeviceStateMonitoring {
         #endif
     }
 
+    /// Wired connections count as Wi-Fi. Before the first report this assumes a connection and lets the
+    /// request itself fail, rather than calling a connected device offline.
     public func currentConnectionStatus() -> ConnectionStatus {
-        return .wifi
+        connection.withLock { $0 } ?? .wifi
     }
 }

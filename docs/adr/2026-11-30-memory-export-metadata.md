@@ -31,7 +31,7 @@ The record type and opaque record ID remain unchanged. The complete allowlist of
 | `narrative` | String | Explicitly exportable content from the checked immutable snapshot |
 | `visibility` | String | Normalized `public` or `friends` classification |
 
-There are no optional user fields. Each permitted save overwrites all four fields from the immutable local snapshot. The record ID provides replay identity; local content hashes and seals are not extra wire metadata. `project`, `agent`, `provenance`, `tags` and `materializedPath` are local-only and are never copied to user fields. No substituted hash of operational attribution is exported either.
+There are no optional user fields. A save is skipped when all four already match. Each permitted save overwrites all four fields from the immutable local snapshot. The record ID provides replay identity; local content hashes and seals are not extra wire metadata. `project`, `agent`, `provenance`, `tags` and `materializedPath` are local-only and are never copied to user fields. No substituted hash of operational attribution is exported either.
 
 CloudKit-managed system identity, version/change-tag and account metadata are outside the application user-field schema. They are not fabricated, stripped or represented as anonymous. Records carrying parent/share references are refused rather than silently carrying a remote relationship forward. Encrypted user fields and pending encrypted changes are also refused; encryption alone does not authorize exporting extra metadata.
 
@@ -65,9 +65,11 @@ There is intentionally no cleanup executor in this change. If a later owner auth
 
 ### Bounded source policy
 
-One attempt snapshots at most 1,000 local records; reading one extra row detects overflow and throws `exportLimitExceeded` before any transport. Each record has at most 128 tags and 262,144 total UTF-8 bytes across all policy text fields. Oversized input is blocked, not silently truncated or represented as a completed export. There is no paging/continuation claim for larger stores.
+Updated 2026-12-28: the store is no longer capped at 1,000 records. One attempt checks every row before any transport, then reads and uploads the exportable ones in groups of at most 100 records and 1 MiB of text, inside CloudKit's limits of 400 records and 2 MB per request. Rows are classified again when their group is read, so a memory made private in between is skipped. A seal verifier must see the whole chain at once, so a sealed sync keeps the 1,000-record limit and throws `exportLimitExceeded` past it. Each record has at most 128 tags and 262,144 total UTF-8 bytes across all policy text fields. Oversized input is blocked, not silently truncated or represented as a completed export.
 
-The existing retry configuration format is unchanged. Supported execution values are now checked before transport and again after transport suspension: one to five attempts, finite delay from zero through 60 seconds, and finite minimum battery level from zero through one. Invalid values throw `invalidConfiguration` before integer delay conversion. A transport implementation must still own its request lifetime; this source policy does not prove a live CloudKit deadline or entitlement/account behavior.
+Every record in a group is looked up and validated before any of that group is written. A record that already holds exactly what would be sent is left alone, which is also how an interrupted sync continues: there is no saved cursor. Groups are not atomic, and each record reports its own outcome.
+
+The existing retry configuration format is unchanged. Supported execution values are now checked before transport and again after transport suspension: one to five attempts, finite delay from zero through 60 seconds, and finite minimum battery level from zero through one. Invalid values throw `invalidConfiguration` before integer delay conversion. A wait requested by CloudKit overrides a shorter configured delay; one longer than 60 seconds ends the attempt, and `nextSyncAllowedAt` holds later calls back until it passes. That time is kept in memory only, so a restarted app may ask once more. `DeadlineCloudKitDatabase` gives real requests a 30-second idle and 120-second total deadline.
 
 ## Consequences and verification boundary
 

@@ -52,8 +52,14 @@ public enum VisibilityFilter: Sendable {
     /// Consume configuration-name prefixes without a leading word boundary: underscore is
     /// a word character, and baseline sensitive-suffix recognition must remain fail-closed.
     /// Classification and redaction share this pattern so quoting cannot bypass either gate.
-    private static var keyedSecretPattern: String {
-        #"(?i)[a-z0-9_-]*(password|passwd|api[_-]?key|client[_-]?secret|client[_-]?id)\b["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s'"]+)"#
+    private static var keyedSecretPattern: String { #"(?i)[a-z0-9_-]*"# + keyedSecretCore }
+
+    /// The shared part. Classification only asks whether a match exists, and the prefix above can be
+    /// empty, so leaving it out can't change the answer. It avoids rescanning every long word.
+    /// No `\b` after the name: in Swift's Unicode rules `password:x` has no word boundary at the colon,
+    /// so it slipped through. The separator that must follow already ends the name.
+    private static var keyedSecretCore: String {
+        #"(?i)(password|passwd|api[_-]?key|client[_-]?secret|client[_-]?id)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s'"]+)"#
     }
 
     /// GitHub tokens and a bare bearer secret. A computed compile-time literal cannot be dropped by `try?`.
@@ -70,7 +76,7 @@ public enum VisibilityFilter: Sendable {
             #"sk-[a-zA-Z0-9_-]{20,}"#,
             #"xox[baprs]-[0-9a-zA-Z]{10,}"#,
             #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
-            keyedSecretPattern
+            keyedSecretCore
         ].compactMap { try? Regex($0) }
     }
 
@@ -87,12 +93,30 @@ public enum VisibilityFilter: Sendable {
         ].compactMap { try? Regex($0) }
     }
 
+    /// The classification patterns, compiled once so a caller with many records doesn't recompile them
+    /// for each one. `Regex` isn't Sendable, so make one where it's used rather than sharing it.
+    struct Patterns {
+        fileprivate let cloak = VisibilityFilter.cloakPatterns
+        fileprivate let forced = VisibilityFilter.forcedCredential
+        fileprivate let sensitive = VisibilityFilter.sensitiveRegexes
+    }
+
     /// 🌟 Determine dynamic visibility class based on narrative content, suggested visibility, and tags.
     /// Cloak, secret, and credential markers or assignments force `internal`, including in tags.
     public static func determineVisibility(
         for narrative: String,
         suggestedVisibility: String = "private",
         tags: [String] = []
+    ) -> String {
+        determineVisibility(for: narrative, suggestedVisibility: suggestedVisibility, tags: tags, using: Patterns())
+    }
+
+    /// The same decision, with patterns the caller already compiled.
+    static func determineVisibility(
+        for narrative: String,
+        suggestedVisibility: String,
+        tags: [String],
+        using patterns: Patterns
     ) -> String {
         // 1. Explicit cloak / secrets tags → internal (the vault door slams)
         if tagsContainCloakOrSecrets(tags) {
@@ -101,7 +125,7 @@ public enum VisibilityFilter: Sendable {
 
         // 2. Treat tag payloads as content too; metadata must not bypass the narrative gate.
         let content = [narrative] + tags
-        for pattern in cloakPatterns {
+        for pattern in patterns.cloak {
             if content.contains(where: { (try? pattern.firstMatch(in: $0)) != nil }) {
                 return VisibilityClass.internal.rawValue
             }
@@ -109,10 +133,10 @@ public enum VisibilityFilter: Sendable {
 
         // 3. Credential / secret patterns in narrative or tags → internal.
         // The compile-time token pattern is checked on its own so it cannot disappear from the `try?` list.
-        if content.contains(where: { $0.firstMatch(of: forcedCredential) != nil }) {
+        if content.contains(where: { $0.firstMatch(of: patterns.forced) != nil }) {
             return VisibilityClass.internal.rawValue
         }
-        for pattern in sensitiveRegexes {
+        for pattern in patterns.sensitive {
             if content.contains(where: { (try? pattern.firstMatch(in: $0)) != nil }) {
                 return VisibilityClass.internal.rawValue
             }
